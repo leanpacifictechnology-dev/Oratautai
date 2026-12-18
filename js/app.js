@@ -1,0 +1,725 @@
+/* Ora Tautai - web app UI. Plain JS, no build step. */
+{
+  'use strict';
+  const $ = id => document.getElementById(id);
+  const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+  // --------------------------------------------------------------- storage
+  const ls = {
+    get(k, d) { try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } },
+    set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); return true; } catch (e) { return false; } },
+    del(k) { try { localStorage.removeItem(k); } catch (e) { /* ignore */ } }
+  };
+  // IndexedDB for trip tracks (can be large)
+  const idb = (() => {
+    let dbp = null;
+    const open = () => dbp || (dbp = new Promise((res, rej) => {
+      const r = indexedDB.open('ora-tautai', 1);
+      r.onupgradeneeded = () => r.result.createObjectStore('kv');
+      r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error);
+    }));
+    const tx = (mode, fn) => open().then(db => new Promise((res, rej) => {
+      const t = db.transaction('kv', mode), st = t.objectStore('kv'), q = fn(st);
+      t.oncomplete = () => res(q && q.result); t.onerror = () => rej(t.error);
+    }));
+    return {
+      get: k => tx('readonly', s => s.get(k)).catch(() => null),
+      set: (k, v) => tx('readwrite', s => s.put(v, k)).catch(() => null),
+      del: k => tx('readwrite', s => s.delete(k)).catch(() => null)
+    };
+  })();
+
+  // ------------------------------------------------------------------ state
+  const S = {
+    settings: Object.assign({}, IF.DEFAULT_SETTINGS, ls.get('if_settings', {})),
+    marks: ls.get('if_marks', []),
+    catches: ls.get('if_catches', []),
+    trips: ls.get('if_trips', []),
+    cond: null, condWarn: null, condErr: null, loading: false, fetchedAt: null,
+    bathy: null, bathyUrl: null, bathyErr: null, bathyLoading: false,
+    sel: null, view: 'cond', logTab: 'catches', allHours: false,
+    gps: { on: false, pos: null, err: null, watch: null },
+    trip: null, viewTrip: null, zones: new Set(), depth: null, follow: true,
+    wl: null, audio: null, installEvt: null
+  };
+  const R = () => IF.REGIONS.find(r => r.id === S.settings.regionId) || IF.REGIONS[0];
+  const off = () => (S.cond ? S.cond.offset : R().offset);
+  const now = () => IF.nowLocal(off());
+  const myMarks = () => S.marks.filter(m => m.regionId === R().id);
+  const myCatches = () => S.catches.filter(c => c.regionId === R().id);
+  const myTrips = () => S.trips.filter(t => t.regionId === R().id);
+  const saveSettings = () => ls.set('if_settings', S.settings);
+  const saveMarks = () => ls.set('if_marks', S.marks);
+  const saveCatches = () => ls.set('if_catches', S.catches);
+  const saveTrips = () => ls.set('if_trips', S.trips);
+  const newId = p => p + '_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+
+  // ------------------------------------------------------------------ toast
+  let toastT = null;
+  function toast(msg, good) {
+    const t = $('toast');
+    t.textContent = msg; t.className = 'toast show' + (good ? ' good' : '');
+    clearTimeout(toastT); toastT = setTimeout(() => { t.className = 'toast'; }, 4500);
+  }
+
+  // ------------------------------------------------------------- navigation
+  function show(v) {
+    S.view = v;
+    document.querySelectorAll('.view').forEach(el => el.classList.toggle('active', el.id === 'view-' + v));
+    document.querySelectorAll('#nav button').forEach(b => b.classList.toggle('on', b.dataset.v === v));
+    if (v === 'map') { initMap(); setTimeout(() => map && map.invalidateSize(), 50); renderMap(); }
+    if (v === 'log') renderLog();
+    if (v === 'set') renderSettings();
+    if (v === 'cond') renderCond();
+  }
+  document.querySelectorAll('#nav button').forEach(b => b.addEventListener('click', () => show(b.dataset.v)));
+
+  // ------------------------------------------------------------- conditions
+  async function loadConditions() {
+    if (S.loading) return;
+    S.loading = true; $('refreshBtn').textContent = '…';
+    const key = 'if_cond_' + R().id;
+    let f = null, m = null;
+    S.condWarn = null; S.condErr = null;
+    try {
+      const [fr, mr] = await Promise.all([
+        fetch(IF.forecastUrl(R(), S.settings, 5, 5)),
+        fetch(IF.marineUrl(R(), S.settings, 5, 5)).catch(() => null)
+      ]);
+      if (!fr.ok) throw new Error('weather ' + fr.status);
+      f = await fr.json();
+      m = (mr && mr.ok) ? await mr.json() : null;
+      if (!m) S.condWarn = 'Marine data (sea temp, current, swell, tide) not available right now.';
+      S.fetchedAt = Date.now();
+      ls.set(key, { at: S.fetchedAt, f, m });
+    } catch (e) {
+      const c = ls.get(key, null);
+      if (c) {
+        f = c.f; m = c.m; S.fetchedAt = c.at;
+        S.condWarn = 'No connection. Showing data saved ' + new Date(c.at).toLocaleString();
+      } else {
+        S.condErr = 'Could not load conditions. Check your internet connection and tap ↻.';
+      }
+    }
+    if (f) {
+      try { S.cond = IF.buildDays(R(), f, m); } catch (e) { S.condErr = 'Could not read the conditions data (' + e.message + ').'; }
+    }
+    S.loading = false; $('refreshBtn').textContent = '↻';
+    renderCond();
+    if (S.view === 'map') renderHud();
+  }
+
+  function selDay() {
+    if (!S.cond) return null;
+    const days = S.cond.days;
+    return days.find(d => d.date === S.sel) || days.find(d => d.rel === 0) || days[0];
+  }
+
+  function renderCond() {
+    const banner = $('condBanner');
+    banner.classList.toggle('hidden', !S.condWarn);
+    banner.textContent = S.condWarn || '';
+    if (!S.cond) {
+      $('dayStrip').innerHTML = '';
+      $('dayDetail').innerHTML = S.condErr
+        ? `<div class="card center"><p>${esc(S.condErr)}</p><button class="btn" id="retry">Try again</button></div>`
+        : '<p class="muted center pad">Loading conditions…</p>';
+      const rb = $('retry'); if (rb) rb.onclick = loadConditions;
+      return;
+    }
+    const day = selDay();
+    $('dayStrip').innerHTML = S.cond.days.map(d => {
+      const tag = d.rel === 0 ? 'Today' : d.rel < 0 ? 'Past' : '+' + d.rel;
+      return `<button class="day${d.rel < 0 ? ' past' : ''}${d === day ? ' sel' : ''}" data-d="${d.date}" role="tab">
+        <small>${tag}</small><b>${IF.wday(d.date)} ${new Date(d.date).getUTCDate()}</b>
+        <span class="dot" style="background:${IF.scoreColor(d.score)}">${d.score}</span></button>`;
+    }).join('');
+    $('dayStrip').querySelectorAll('.day').forEach(b => b.onclick = () => { S.sel = +b.dataset.d; renderCond(); });
+    const selEl = $('dayStrip').querySelector('.sel');
+    if (selEl && !S._stripScrolled) { selEl.scrollIntoView({ inline: 'center', block: 'nearest' }); S._stripScrolled = true; }
+    $('dayDetail').innerHTML = dayHtml(day);
+    const tg = $('toggleHrs'); if (tg) tg.onclick = () => { S.allHours = !S.allHours; renderCond(); };
+  }
+
+  function dayHtml(d) {
+    const n = now(), a = d.astro, rec = IF.recommend(d, myMarks(), R(), S.settings);
+    let note = '';
+    if (d.rel < 0) note = 'Past day: model hindcast data, useful for trends and for comparing with your catch log.';
+    if (d.rel >= 4) note = `Day +${d.rel} forecast is a rough guide only. Check again closer to the day.`;
+    const isToday = IF.dayStart(n) === d.date;
+    const nowPct = ((n - d.date) / IF.D) * 100;
+
+    const bars = d.hours.map(h => `<i style="height:${Math.max(2, h.score)}%;background:${IF.scoreColor(h.score)}" title="${IF.hhmm(h.t)} ${h.score}"></i>`).join('');
+    const seaVals = d.hours.map(h => h.sea);
+    const nn = seaVals.filter(v => v != null);
+    let tideSvg = '<p class="muted">No tide data</p>';
+    if (nn.length > 2) {
+      let lo = Math.min(...nn), hi = Math.max(...nn); if (hi - lo < 0.1) { hi += 0.05; lo -= 0.05; }
+      const pts = seaVals.map((v, i) => v == null ? null : [i / (seaVals.length - 1) * 240, 95 - (v - lo) / (hi - lo) * 85]).filter(Boolean);
+      const line = pts.map((p, i) => (i ? 'L' : 'M') + p[0].toFixed(1) + ' ' + p[1].toFixed(1)).join(' ');
+      const fill = line + ` L${pts[pts.length - 1][0].toFixed(1)} 100 L${pts[0][0].toFixed(1)} 100 Z`;
+      const nowX = isToday ? (nowPct / 100 * 240).toFixed(1) : null;
+      tideSvg = `<svg class="tide" viewBox="0 0 240 100" preserveAspectRatio="none">
+        <path d="${fill}" fill="#4fa3d133"/><path d="${line}" fill="none" stroke="#1e5189" stroke-width="2.5" vector-effect="non-scaling-stroke"/>
+        ${nowX ? `<line x1="${nowX}" x2="${nowX}" y1="0" y2="100" stroke="#0d1f2b" stroke-width="2" vector-effect="non-scaling-stroke"/>` : ''}</svg>
+        <div class="barlbl">${[0, 3, 6, 9, 12, 15, 18, 21].map(h => `<span>${String(h).padStart(2, '0')}</span>`).join('')}</div>`;
+    }
+    const per = (arr, mins) => arr.length ? arr.map(t => IF.hhmm(t - mins * 60000) + '–' + IF.hhmm(t + mins * 60000)).join(', ') : '–';
+    const hrs = S.allHours ? d.hours : d.hours.filter(h => { const hr = new Date(h.t).getUTCHours(); return hr >= 4 && hr <= 20; });
+    const arrow = deg => deg == null ? '' : `<span class="arr" style="transform:rotate(${deg}deg)">↑</span>`;
+    const nowHour = IF.dayStart(n) === d.date ? new Date(n).getUTCHours() : -1;
+    const rows = hrs.map(h => {
+      const tideI = h.rate > 0.02 ? '↗' : h.rate < -0.02 ? '↘' : '–';
+      return `<tr class="${new Date(h.t).getUTCHours() === nowHour ? 'nowrow' : ''}">
+        <td>${IF.hhmm(h.t)}</td><td><span class="pill" style="background:${IF.scoreColor(h.score)}">${h.score}</span></td>
+        <td>${h.wind == null ? '–' : arrow(IF.norm(h.windDir + 180)) + Math.round(h.wind) + (h.gust != null ? '/' + Math.round(h.gust) : '') + ' ' + IF.compass(h.windDir)}</td>
+        <td>${h.swell == null ? '–' : h.swell.toFixed(1) + 'm' + (h.swellP ? ' ' + Math.round(h.swellP) + 's' : '')}</td>
+        <td>${h.cur == null ? '–' : arrow(h.curDir) + h.cur.toFixed(1)}</td>
+        <td>${h.sst == null ? '–' : h.sst.toFixed(1) + '°'}</td><td>${tideI}</td></tr>`;
+    }).join('');
+
+    return `
+    <div class="card hero">
+      <div class="bigscore" style="background:${IF.scoreColor(d.score)}">${d.score}</div>
+      <div><h1>${IF.dayLabel(d.date)}</h1><p>${IF.scoreLabel(d.score)} fishing day</p>
+      ${d.bestStart != null ? `<p class="best">Best window ${IF.hhmm(d.bestStart)}–${IF.hhmm(d.bestEnd)}</p>` : ''}</div>
+    </div>
+    ${note ? `<p class="note">${note}</p>` : ''}
+    <div class="card where"><h2>Where to go</h2><ul>
+      ${rec.lines.map(l => `<li class="${l.warn ? 'warn' : ''}">${l.strong ? '<b>' + esc(l.t) + '</b>' : esc(l.t)}</li>`).join('')}
+    </ul><a class="linkbtn" href="${R().windy}" target="_blank" rel="noopener">Confirm the wind on Windy →</a></div>
+    <div class="card"><h2>Hourly fishing score</h2>
+      <div class="bars">${bars}${isToday ? `<span class="now" style="left:${nowPct}%"></span>` : ''}</div>
+      <div class="barlbl">${[0, 3, 6, 9, 12, 15, 18, 21].map(h => `<span>${String(h).padStart(2, '0')}</span>`).join('')}</div>
+      <p class="muted small">Score = bite windows + moving tide + moon periods, minus wind and swell.</p></div>
+    <div class="card"><h2>Tides</h2>
+      <div class="tides">${d.tides.length ? d.tides.map(t => `<span>${t.high ? 'High' : 'Low'} ${IF.hhmm(t.time)} (${t.height >= 0 ? '+' : ''}${t.height.toFixed(2)} m)</span>`).join('') : '<span class="muted">No tide turns found</span>'}</div>
+      ${tideSvg}</div>
+    <div class="card"><h2>Sun, moon &amp; bite periods</h2><div class="kv">
+      <span>Sunrise / sunset</span><span>${IF.hhmm(a.sunrise)} / ${IF.hhmm(a.sunset)}</span>
+      <span>Moon</span><span>${a.phaseName}, ${Math.round(a.illum * 100)}% lit</span>
+      <span>Moonrise / set</span><span>${IF.hhmm(a.moonrise)} / ${IF.hhmm(a.moonset)}</span>
+      <span>Major periods</span><span>${per(a.majors, 60)}</span>
+      <span>Minor periods</span><span>${per(a.minors, 30)}</span></div></div>
+    <div class="card"><div class="rowbtn"><h2>Hour by hour</h2><button class="ghost" id="toggleHrs">${S.allHours ? '04–20 only' : 'All 24 h'}</button></div>
+      <table class="hrs"><thead><tr><th>Time</th><th>Score</th><th>Wind kn</th><th>Swell</th><th>Current kn</th><th>SST</th><th>Tide</th></tr></thead>
+      <tbody>${rows}</tbody></table>
+      <p class="muted small">Wind arrow shows where the wind blows to, and the gust follows the slash. The current arrow shows which way the water flows.</p></div>
+    <p class="foot">Updated ${S.fetchedAt ? new Date(S.fetchedAt).toLocaleString() : '–'} · Weather & marine data: Open-Meteo.com (CC BY 4.0)</p>`;
+  }
+
+  // ---------------------------------------------------------------- depth map
+  function erddapUrl(lat0, lat1) {
+    const r = R(), q = v => '(' + v.toFixed(4) + ')';
+    return 'https://coastwatch.pfeg.noaa.gov/erddap/griddap/srtm15plus.json?z%5B' + q(lat0) + ':1:' + q(lat1) + '%5D%5B' + q(r.lonMin) + ':1:' + q(r.lonMax) + '%5D';
+  }
+  async function loadBathy(force) {
+    const key = 'if_bathy_' + R().id;
+    if (!force) {
+      const c = ls.get(key, null);
+      if (c) { S.bathy = c; renderBathy(); return; }
+    }
+    S.bathyLoading = true; S.bathyErr = null; renderHud(); if (S.view === 'set') renderSettings();
+    const r = R();
+    const urls = ['data/bathy_' + r.id + '.json', erddapUrl(r.latMin, r.latMax), erddapUrl(r.latMax, r.latMin)];
+    for (const u of urls) {
+      try {
+        const res = await fetch(u, { cache: 'no-store' });
+        if (!res.ok) continue;
+        const b = IF.parseBathy(await res.json());
+        if (b.lats.length > 2 && b.lons.length > 2) {
+          S.bathy = b; ls.set(key, b); S.bathyLoading = false; renderBathy();
+          if (S.view === 'set') renderSettings();
+          return;
+        }
+      } catch (e) { /* try next */ }
+    }
+    S.bathyLoading = false;
+    S.bathyErr = 'Depth map could not be downloaded. You need internet the first time.';
+    renderHud(); if (S.view === 'set') renderSettings();
+  }
+  function renderBathy() {
+    const b = S.bathy; if (!b) return;
+    const g = IF.bathyGeom(b), px = 1; // 1 px per cell; the map smooths it when zoomed
+    const cv = document.createElement('canvas'); cv.width = g.cols * px; cv.height = g.rows * px;
+    const cx = cv.getContext('2d'), band = IF.bandMask(b, S.settings.wahooMin, S.settings.wahooMax);
+    for (let r = 0; r < g.rows; r++) for (let c = 0; c < g.cols; c++) {
+      const col = IF.depthColor(b.z[r * g.cols + c], band[r * g.cols + c]);
+      if (!col) continue;
+      cx.fillStyle = col; cx.fillRect(c * px, r * px, px, px);
+    }
+    S.bathyUrl = cv.toDataURL('image/png');
+    if (map) drawBathyLayer();
+    if (S.gps.pos) S.depth = IF.depthAt(b, S.gps.pos.lat, S.gps.pos.lon);
+    renderHud();
+  }
+
+  // --------------------------------------------------------------------- map
+  let map = null, tiles = null, bathyLayer = null, markLayer = null, catchLayer = null, tripLine = null, viewLine = null, boat = null;
+  const MCOL = { fad: '#d62828', mark: '#7b2cbf', hotspot: '#1b8e3e' };
+  function initMap() {
+    if (map) return;
+    const r = R();
+    map = L.map('map', { zoomControl: false, attributionControl: false, minZoom: 8, maxZoom: 17 }).setView([r.clat, r.clon], r.zoom);
+    L.control.zoom({ position: 'bottomleft' }).addTo(map);
+    tiles = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 17 });
+    if (S.settings.onlineMap) tiles.addTo(map);
+    markLayer = L.layerGroup().addTo(map);
+    catchLayer = L.layerGroup().addTo(map);
+    tripLine = L.polyline([], { color: '#ffd400', weight: 4 }).addTo(map);
+    viewLine = L.polyline([], { color: '#9b1fe8', weight: 4 }).addTo(map);
+    map.on('dragstart', () => { S.follow = false; });
+    map.on('contextmenu', e => markDialog(null, e.latlng.lat, e.latlng.lng, 'fad'));
+    drawBathyLayer();
+  }
+  function drawBathyLayer() {
+    if (!map) return;
+    if (bathyLayer) { map.removeLayer(bathyLayer); bathyLayer = null; }
+    if (!S.bathy || !S.bathyUrl) return;
+    const g = IF.bathyGeom(S.bathy);
+    bathyLayer = L.imageOverlay(S.bathyUrl, [[g.south, g.west], [g.north, g.east]], { opacity: S.settings.onlineMap ? 0.55 : 1 }).addTo(map);
+    bathyLayer.bringToBack(); if (tiles && map.hasLayer(tiles)) tiles.bringToBack();
+  }
+  function renderMap() {
+    if (!map) return;
+    markLayer.clearLayers();
+    myMarks().forEach(m => {
+      const col = MCOL[m.type] || '#333', inZ = S.zones.has(m.id);
+      L.circle([m.lat, m.lon], { radius: m.radius, color: col, weight: 2, fillColor: col, fillOpacity: inZ ? 0.4 : 0.15 })
+        .on('click', () => markDialog(m)).addTo(markLayer);
+      L.marker([m.lat, m.lon], { icon: L.divIcon({ className: '', iconSize: [140, 40], iconAnchor: [70, 10], html: `<div class="mk"><i style="background:${col}"></i><span>${esc(m.name)}</span></div>` }) })
+        .on('click', () => markDialog(m)).addTo(markLayer);
+    });
+    catchLayer.clearLayers();
+    myCatches().filter(c => c.lat != null).forEach(c => {
+      L.marker([c.lat, c.lon], { icon: L.divIcon({ className: '', iconSize: [24, 24], html: '<div class="fishmk">🐟</div>' }) })
+        .on('click', () => toast(`${c.species}${c.kg ? ' ' + c.kg + ' kg' : ''} · ${IF.dateTimeLabel(c.t)}`)).addTo(catchLayer);
+    });
+    tripLine.setLatLngs(S.trip ? S.trip.pts.map(p => [p[0], p[1]]) : []);
+    viewLine.setLatLngs(S.viewTrip && S.viewTrip.pts ? S.viewTrip.pts.map(p => [p[0], p[1]]) : []);
+    updateBoat();
+    renderHud();
+    const tb = $('btnTrip');
+    tb.textContent = S.trip ? '■ Stop trip' : '▶ Start trip';
+    tb.classList.toggle('rec', !!S.trip);
+    document.querySelector('#nav [data-v=map]').classList.toggle('rec', !!S.trip);
+  }
+  function updateBoat() {
+    if (!map) return;
+    const p = S.gps.pos;
+    if (!p) { if (boat) { map.removeLayer(boat); boat = null; } return; }
+    const html = `<div class="boat" style="transform:rotate(${p.hdg || 0}deg)"><div></div></div>`;
+    const icon = L.divIcon({ className: '', iconSize: [40, 40], iconAnchor: [20, 20], html });
+    if (!boat) boat = L.marker([p.lat, p.lon], { icon, zIndexOffset: 1000, interactive: false }).addTo(map);
+    else { boat.setLatLng([p.lat, p.lon]); boat.setIcon(icon); }
+    if (S.follow && S.view === 'map') map.panTo([p.lat, p.lon], { animate: false });
+  }
+  function renderHud() {
+    const el = $('hud'); if (!el) return;
+    const p = S.gps.pos, s = S.settings;
+    let h = '';
+    if (!S.gps.on) {
+      h = `<div class="hudcard"><b>GPS is off.</b> <span class="small">Tap ◎ to see your position, or ▶ Start trip to record.</span></div>`;
+    } else if (!p) {
+      h = `<div class="hudcard">Waiting for GPS fix…</div>`;
+    } else {
+      const ok = p.kn >= s.trollMin && p.kn <= s.trollMax;
+      const zones = [...S.zones].map(zoneName);
+      const dep = S.depth == null ? 'Depth –' : (S.depth < 0 ? 'Land' : '~' + Math.round(S.depth) + ' m');
+      h = `<div class="hudcard"><div class="hudrow"><b class="spd${ok ? ' ok' : ''}">${p.kn.toFixed(1)} kn</b>
+        <b>${p.hdg == null ? '–' : Math.round(p.hdg) + '° ' + IF.compass(p.hdg)}</b><b style="margin-left:auto;color:#1e5189">${dep}</b></div>
+        <div class="zone${zones.length ? ' in' : ''}">${zones.length ? 'IN ZONE: ' + esc(zones.join(' · ')) : 'Not in a strike zone'}</div>
+        ${ok ? '<div class="small" style="color:#1b8e3e;font-weight:700">Wahoo trolling speed</div>' : ''}
+        ${S.trip ? `<div class="small">Trip ${IF.fmtDur(Date.now() - S.trip.startReal)} · ${(S.trip.dist / 1852).toFixed(1)} nm · max ${S.trip.max.toFixed(1)} kn</div>` : ''}
+        ${p.acc > 30 ? `<div class="small" style="color:#e2681a">Weak GPS fix (±${Math.round(p.acc)} m)</div>` : ''}</div>`;
+    }
+    if (S.gps.err) h += `<div class="hudwarn">${esc(S.gps.err)}</div>`;
+    if (!S.bathy) h += `<div class="hudwarn">${S.bathyLoading ? 'Downloading depth map…' : esc(S.bathyErr || 'Depth map not downloaded yet.')} ${S.bathyLoading ? '' : '<button class="btn alt" id="hudBathy">Download</button>'}</div>`;
+    if (S.viewTrip) h += `<div class="hudwarn" style="background:#efe3ff">Showing trip ${IF.dateTimeLabel(S.viewTrip.start)} · ${(S.viewTrip.dist / 1852).toFixed(1)} nm <button class="btn alt" id="hudClose">Hide</button></div>`;
+    el.innerHTML = h;
+    const hb = $('hudBathy'); if (hb) hb.onclick = () => loadBathy(true);
+    const hc = $('hudClose'); if (hc) hc.onclick = () => { S.viewTrip = null; renderMap(); };
+  }
+
+  // --------------------------------------------------------------------- GPS
+  async function keepAwake() {
+    try { if ('wakeLock' in navigator && !S.wl) { S.wl = await navigator.wakeLock.request('screen'); S.wl.addEventListener('release', () => { S.wl = null; }); } } catch (e) { /* ignore */ }
+  }
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && S.gps.on) keepAwake(); });
+
+  function unlockAudio() {
+    try { if (!S.audio) S.audio = new (window.AudioContext || window.webkitAudioContext)(); if (S.audio.state === 'suspended') S.audio.resume(); } catch (e) { /* ignore */ }
+  }
+  function beep(times) {
+    if (!S.settings.beep || !S.audio) return;
+    try {
+      for (let i = 0; i < times; i++) {
+        const o = S.audio.createOscillator(), g = S.audio.createGain(), t0 = S.audio.currentTime + i * 0.35;
+        o.frequency.value = 1150; o.type = 'square'; g.gain.setValueAtTime(0.25, t0); g.gain.setValueAtTime(0, t0 + 0.22);
+        o.connect(g); g.connect(S.audio.destination); o.start(t0); o.stop(t0 + 0.25);
+      }
+    } catch (e) { /* ignore */ }
+  }
+
+  function startGps() {
+    unlockAudio();
+    if (S.gps.on) return;
+    if (!('geolocation' in navigator)) { S.gps.err = 'This phone/browser has no GPS access.'; renderHud(); return; }
+    S.gps.err = null;
+    S.gps.watch = navigator.geolocation.watchPosition(onPos, e => {
+      S.gps.err = e.code === 1 ? 'Location permission denied. Allow location for this site in Chrome settings.' : 'GPS: ' + e.message;
+      renderHud();
+    }, { enableHighAccuracy: true, maximumAge: 1000, timeout: 30000 });
+    S.gps.on = true; keepAwake(); renderHud();
+  }
+  function stopGps() {
+    if (S.trip) stopTrip();
+    if (S.gps.watch != null) navigator.geolocation.clearWatch(S.gps.watch);
+    S.gps = { on: false, pos: null, err: null, watch: null }; S.zones = new Set();
+    try { if (S.wl) S.wl.release(); } catch (e) { /* ignore */ }
+    renderMap();
+  }
+  function onPos(p) {
+    const c = p.coords, prev = S.gps.pos, t = p.timestamp || Date.now();
+    let mps = (c.speed != null && !isNaN(c.speed)) ? c.speed : null;
+    let hdg = (c.heading != null && !isNaN(c.heading)) ? c.heading : null;
+    if (prev) {
+      const d = IF.distM(prev.lat, prev.lon, c.latitude, c.longitude), dt = (t - prev.t) / 1000;
+      if ((mps == null || (mps === 0 && d > 15)) && dt >= 1) mps = d / dt;
+      if (mps != null && mps * 1.943844 > 60) mps = prev.kn / 1.943844; // ignore GPS jumps
+      if (hdg == null) hdg = d > 4 ? IF.bearingTo(prev.lat, prev.lon, c.latitude, c.longitude) : prev.hdg;
+    }
+    S.gps.pos = { lat: c.latitude, lon: c.longitude, acc: c.accuracy, kn: (mps || 0) * 1.943844, hdg, t };
+    S.gps.err = null;
+    S.depth = S.bathy ? IF.depthAt(S.bathy, c.latitude, c.longitude) : null;
+    const tr = S.trip;
+    if (tr && c.accuracy <= 50) {
+      const last = tr.pts[tr.pts.length - 1];
+      if (!last || IF.distM(last[0], last[1], c.latitude, c.longitude) >= 8) {
+        if (last) tr.dist += IF.distM(last[0], last[1], c.latitude, c.longitude);
+        const kn = S.gps.pos.kn;
+        tr.pts.push([+c.latitude.toFixed(6), +c.longitude.toFixed(6), t, +kn.toFixed(1)]);
+        if (kn > tr.max && kn < 60) tr.max = kn;
+        if (Date.now() - (tr.savedAt || 0) > 30000) { tr.savedAt = Date.now(); idb.set('current_trip', tr); }
+        if (tripLine) tripLine.addLatLng([c.latitude, c.longitude]);
+      }
+    }
+    checkZones();
+    updateBoat();
+    renderHud();
+  }
+  function zoneName(id) {
+    if (id === '__wahoo__') return `Wahoo wall ${S.settings.wahooMin}–${S.settings.wahooMax} m`;
+    const m = S.marks.find(x => x.id === id);
+    return m ? m.name : 'Zone';
+  }
+  function checkZones() {
+    const p = S.gps.pos; if (!p) return;
+    const inside = new Set();
+    myMarks().forEach(m => { if (IF.distM(p.lat, p.lon, m.lat, m.lon) <= m.radius) inside.add(m.id); });
+    const d = S.depth, s = S.settings;
+    if (d != null) {
+      const inB = d >= s.wahooMin && d <= s.wahooMax, near = d >= s.wahooMin - 25 && d <= s.wahooMax + 25;
+      if (inB || (S.zones.has('__wahoo__') && near)) inside.add('__wahoo__');
+    }
+    const entered = [...inside].filter(z => !S.zones.has(z)), left = [...S.zones].filter(z => !inside.has(z));
+    const changed = entered.length || left.length;
+    S.zones = inside;
+    entered.forEach(z => alertZone('IN ZONE: ' + zoneName(z), true));
+    left.forEach(z => alertZone('Left ' + zoneName(z), false));
+    if (changed && map) renderMap();
+  }
+  function alertZone(msg, strong) {
+    if (!S.settings.alerts) return;
+    try { navigator.vibrate && navigator.vibrate(strong ? [600, 250, 600, 250, 600] : [300]); } catch (e) { /* ignore */ }
+    beep(strong ? 3 : 1);
+    toast(msg, strong);
+  }
+
+  // ------------------------------------------------------------------- trips
+  function startTrip() {
+    startGps();
+    S.trip = { id: newId('trip'), regionId: R().id, start: now(), startReal: Date.now(), dist: 0, max: 0, pts: [] };
+    S.viewTrip = null; S.follow = true;
+    if (S.gps.pos) S.trip.pts.push([S.gps.pos.lat, S.gps.pos.lon, Date.now(), S.gps.pos.kn]);
+    renderMap(); toast('Trip started. Keep the app open on screen.', true);
+  }
+  async function stopTrip() {
+    const t = S.trip; if (!t) return;
+    S.trip = null;
+    await finishTrip(t);
+    renderMap();
+  }
+  async function finishTrip(t) {
+    t.end = IF.fromReal(t.pts.length ? t.pts[t.pts.length - 1][2] : Date.now(), off());
+    if (t.pts.length >= 2) {
+      await idb.set('trip_' + t.id, t.pts);
+      S.trips.unshift({ id: t.id, regionId: t.regionId, start: t.start, end: t.end, dist: t.dist, max: t.max, n: t.pts.length });
+      saveTrips();
+      toast(`Trip saved: ${(t.dist / 1852).toFixed(1)} nm`, true);
+    }
+    await idb.del('current_trip');
+  }
+  async function viewTrip(id) {
+    const t = S.trips.find(x => x.id === id); if (!t) return;
+    const pts = await idb.get('trip_' + id);
+    S.viewTrip = Object.assign({}, t, { pts: pts || [] });
+    S.follow = false; show('map');
+    if (S.viewTrip.pts.length > 1) map.fitBounds(S.viewTrip.pts.map(p => [p[0], p[1]]), { padding: [30, 30] });
+  }
+
+  // ------------------------------------------------------------------ dialog
+  const dlg = $('dlg'), dform = $('dlgForm');
+  dform.addEventListener('submit', e => e.preventDefault());
+  function openDlg(html, bind) {
+    dform.innerHTML = html;
+    bind(dform);
+    if (typeof dlg.showModal === 'function') dlg.showModal(); else dlg.setAttribute('open', '');
+  }
+  const closeDlg = () => { try { dlg.close(); } catch (e) { dlg.removeAttribute('open'); } };
+
+  function markDialog(m, lat, lon, type) {
+    const r = R();
+    let t = m ? m.type : (type || 'fad');
+    openDlg(`<h2>${m ? 'Edit ' + esc(m.name) : 'Add a FAD or mark'}</h2>
+      <div class="seg" id="mt">${['fad', 'mark', 'hotspot'].map(x => `<button type="button" data-t="${x}" class="${x === t ? 'on' : ''}">${{ fad: 'FAD', mark: 'Mark', hotspot: 'Hotspot' }[x]}</button>`).join('')}</div>
+      <label class="f">Name</label><input type="text" id="mName" value="${esc(m ? m.name : '')}" placeholder="e.g. Panama FAD">
+      <label class="f">Latitude</label><input type="text" id="mLat" value="${m ? m.lat.toFixed(5) : lat != null ? lat.toFixed(5) : ''}" placeholder="21 10.800 S  or  -21.18000">
+      <label class="f">Longitude</label><input type="text" id="mLon" value="${m ? m.lon.toFixed(5) : lon != null ? lon.toFixed(5) : ''}" placeholder="159 51.000 W  or  -159.85000">
+      <label class="f">Strike-zone radius (m)</label><input type="number" id="mRad" value="${Math.round(m ? m.radius : S.settings.defaultRadius)}" inputmode="numeric">
+      <label class="f">Notes</label><input type="text" id="mNotes" value="${esc(m ? m.notes : '')}">
+      <div class="err" id="mErr"></div>
+      <div class="dlgacts">${m ? '<button type="button" class="btn red" id="mDel">Delete</button>' : ''}
+        <button type="button" class="btn alt" id="mCancel">Cancel</button><button type="button" class="btn" id="mSave">Save</button></div>`, f => {
+      f.querySelectorAll('#mt button').forEach(b => b.onclick = () => { t = b.dataset.t; f.querySelectorAll('#mt button').forEach(x => x.classList.toggle('on', x === b)); });
+      $('mCancel').onclick = closeDlg;
+      if (m) $('mDel').onclick = () => {
+        S.marks = S.marks.filter(x => x.id !== m.id); S.zones.delete(m.id); saveMarks(); closeDlg(); refreshAll(); toast(m.name + ' deleted');
+      };
+      $('mSave').onclick = () => {
+        const la = IF.parseCoord($('mLat').value, true, r.clat), lo = IF.parseCoord($('mLon').value, false, r.clon);
+        if (la == null || lo == null) { $('mErr').textContent = 'Check the latitude and longitude.'; return; }
+        const rad = parseFloat($('mRad').value);
+        const rec = {
+          id: m ? m.id : newId('mark'), regionId: m ? m.regionId : r.id, type: t,
+          name: $('mName').value.trim() || { fad: 'FAD', mark: 'Mark', hotspot: 'Hotspot' }[t],
+          lat: la, lon: lo, radius: (rad >= 20 ? rad : S.settings.defaultRadius), notes: $('mNotes').value.trim()
+        };
+        const i = S.marks.findIndex(x => x.id === rec.id);
+        if (i >= 0) S.marks[i] = rec; else S.marks.push(rec);
+        saveMarks(); closeDlg(); refreshAll(); toast(rec.name + ' saved', true);
+      };
+    });
+  }
+
+  function snapshot(t) {
+    const out = {};
+    if (S.cond) {
+      const d = S.cond.days.find(x => x.date === IF.dayStart(t));
+      const h = d && d.hours.find(x => new Date(x.t).getUTCHours() === new Date(t).getUTCHours());
+      if (h) {
+        out.Score = String(h.score);
+        if (h.wind != null) out.Wind = Math.round(h.wind) + ' kn ' + IF.compass(h.windDir);
+        out.Tide = (h.rate > 0.02 ? 'Rising' : h.rate < -0.02 ? 'Falling' : 'Slack') + ' (' + h.rate.toFixed(2) + ' m/h)';
+        if (h.sst != null) out['Sea temp'] = h.sst.toFixed(1) + ' °C';
+        if (h.cur != null) out.Current = h.cur.toFixed(1) + ' kn ' + IF.compass(h.curDir);
+        if (h.swell != null) out.Swell = h.swell.toFixed(1) + ' m';
+      }
+    }
+    const ill = SunCalc.getMoonIllumination(new Date(IF.toReal(t, off())));
+    out.Moon = IF.moonPhaseName(ill.phase) + ' ' + Math.round(ill.fraction * 100) + '%';
+    if (S.depth != null && S.gps.pos) out.Depth = '~' + Math.round(S.depth) + ' m';
+    return out;
+  }
+
+  function catchDialog() {
+    let sp = IF.SPECIES[0];
+    const hasGps = !!S.gps.pos;
+    const lures = [...new Set(S.catches.map(c => c.lure).filter(Boolean))].slice(0, 20);
+    openDlg(`<h2>Log a catch</h2>
+      <div class="seg" id="cs">${IF.SPECIES.map((x, i) => `<button type="button" data-s="${esc(x)}" class="${i ? '' : 'on'}">${esc(x)}</button>`).join('')}</div>
+      <label class="f">Weight (kg, optional)</label><input type="number" id="cKg" inputmode="decimal" step="0.1">
+      <label class="f">Lure / bait</label><input type="text" id="cLure" list="lureList" placeholder="e.g. blue & silver skirt">
+      <datalist id="lureList">${lures.map(l => `<option value="${esc(l)}">`).join('')}</datalist>
+      <label class="f">Notes</label><input type="text" id="cNotes" placeholder="birds, speed, depth…">
+      <label class="toggle">Save GPS position ${hasGps ? '' : '<span class="muted small">(GPS off)</span>'}<input type="checkbox" id="cGps" ${hasGps ? 'checked' : 'disabled'}></label>
+      <div class="dlgacts"><button type="button" class="btn alt" id="cCancel">Cancel</button><button type="button" class="btn" id="cSave">Save catch</button></div>`, f => {
+      f.querySelectorAll('#cs button').forEach(b => b.onclick = () => { sp = b.dataset.s; f.querySelectorAll('#cs button').forEach(x => x.classList.toggle('on', x === b)); });
+      $('cCancel').onclick = closeDlg;
+      $('cSave').onclick = () => {
+        const t = now(), g = $('cGps').checked && S.gps.pos;
+        const kg = parseFloat($('cKg').value);
+        S.catches.unshift({
+          id: newId('catch'), regionId: R().id, species: sp, kg: isNaN(kg) ? null : kg,
+          lure: $('cLure').value.trim(), notes: $('cNotes').value.trim(), t,
+          lat: g ? S.gps.pos.lat : null, lon: g ? S.gps.pos.lon : null, tripId: S.trip ? S.trip.id : null, cond: snapshot(t)
+        });
+        saveCatches(); closeDlg(); refreshAll(); toast(sp + ' logged', true);
+      };
+    });
+  }
+
+  // -------------------------------------------------------------- log view
+  function renderLog() {
+    $('tabCatches').classList.toggle('on', S.logTab === 'catches');
+    $('tabTrips').classList.toggle('on', S.logTab === 'trips');
+    $('tabCatches').textContent = `Catches (${myCatches().length})`;
+    $('tabTrips').textContent = `Trips (${myTrips().length})`;
+    const el = $('logList');
+    if (S.logTab === 'catches') {
+      const cs = myCatches();
+      el.innerHTML = cs.length ? cs.map(c => `<div class="item"><h3>🐟 ${esc(c.species)}${c.kg ? ' · ' + c.kg + ' kg' : ''}</h3>
+        <p>${IF.dateTimeLabel(c.t)}${c.lure ? ' · ' + esc(c.lure) : ''}</p>
+        <details><summary>Conditions</summary>${Object.entries(c.cond || {}).map(([k, v]) => `<div>${esc(k)}: <b>${esc(v)}</b></div>`).join('')}
+        ${c.lat != null ? `<div>Position: <b>${IF.fmtLat(c.lat)}, ${IF.fmtLon(c.lon)}</b></div>` : ''}${c.notes ? `<div>Notes: ${esc(c.notes)}</div>` : ''}</details>
+        <div class="acts"><button class="ghost danger" data-del="${c.id}">Delete</button></div></div>`).join('')
+        : '<p class="muted center pad">No catches yet. Log every fish. The app saves the time, spot, tide, moon, wind and sea temperature, so over time you can see what really works.</p>';
+      el.querySelectorAll('[data-del]').forEach(b => b.onclick = () => confirmDlg('Delete this catch?', () => {
+        S.catches = S.catches.filter(x => x.id !== b.dataset.del); saveCatches(); refreshAll();
+      }));
+    } else {
+      const ts = myTrips();
+      el.innerHTML = ts.length ? ts.map(t => {
+        const n = S.catches.filter(c => c.tripId === t.id).length;
+        return `<div class="item"><h3>${IF.dateTimeLabel(t.start)}</h3>
+        <p>${IF.fmtDur(t.end - t.start)} h · ${(t.dist / 1852).toFixed(1)} nm · max ${t.max.toFixed(1)} kn · ${n} fish</p>
+        <div class="acts"><button class="ghost" data-view="${t.id}">Show on map</button><button class="ghost danger" data-del="${t.id}">Delete</button></div></div>`;
+      }).join('') : '<p class="muted center pad">No trips yet. Press ▶ Start trip on the Map tab when you leave the harbour.</p>';
+      el.querySelectorAll('[data-view]').forEach(b => b.onclick = () => viewTrip(b.dataset.view));
+      el.querySelectorAll('[data-del]').forEach(b => b.onclick = () => confirmDlg('Delete this trip track?', () => {
+        S.trips = S.trips.filter(x => x.id !== b.dataset.del); saveTrips(); idb.del('trip_' + b.dataset.del); refreshAll();
+      }));
+    }
+  }
+  function confirmDlg(q, yes) {
+    openDlg(`<h2>${esc(q)}</h2><div class="dlgacts"><button type="button" class="btn alt" id="qNo">Cancel</button><button type="button" class="btn red" id="qYes">Delete</button></div>`, () => {
+      $('qNo').onclick = closeDlg; $('qYes').onclick = () => { closeDlg(); yes(); };
+    });
+  }
+  async function copyText(txt, msg) {
+    try { await navigator.clipboard.writeText(txt); toast(msg, true); }
+    catch (e) {
+      openDlg(`<h2>Copy this</h2><textarea id="cpy" rows="10">${esc(txt)}</textarea><div class="dlgacts"><button type="button" class="btn" id="cpyOk">Done</button></div>`, () => {
+        $('cpyOk').onclick = closeDlg; setTimeout(() => $('cpy').select(), 50);
+      });
+    }
+  }
+  $('tabCatches').onclick = () => { S.logTab = 'catches'; renderLog(); };
+  $('tabTrips').onclick = () => { S.logTab = 'trips'; renderLog(); };
+  $('btnCsv').onclick = () => copyText(IF.csv(myCatches()), 'Catches copied. Paste them into Excel or an email.');
+  $('btnCatchLog').onclick = catchDialog;
+
+  // --------------------------------------------------------------- settings
+  function renderSettings() {
+    const s = S.settings, ms = myMarks();
+    const b = S.bathy ? IF.bathyGeom(S.bathy) : null;
+    $('settings').innerHTML = `
+    ${S.installEvt ? `<div class="card"><h2>Install the app</h2><p>Put Ora Tautai on your home screen so it opens full screen, like any other app.</p><button class="btn" id="sInstall">Install Ora Tautai</button></div>` : ''}
+    <div class="card set"><div class="rowbtn"><h2>FADs &amp; marks (${ms.length})</h2><button class="btn" id="sAdd">+ Add by coordinates</button></div>
+      <p class="muted small">Type the positions from your chartplotter, or long-press on the map.</p>
+      ${ms.map(m => `<div class="mrow"><div><b>${esc(m.name)}</b><br>${{ fad: 'FAD', mark: 'Mark', hotspot: 'Hotspot' }[m.type]} · ${IF.fmtLat(m.lat)}, ${IF.fmtLon(m.lon)} · ${Math.round(m.radius)} m</div><button class="ghost" data-edit="${m.id}">Edit</button></div>`).join('') || '<p class="muted">No marks yet.</p>'}
+      <div class="dlgacts"><button class="btn alt" id="sShare">Share marks</button><button class="btn alt" id="sImport">Import marks</button></div></div>
+    <div class="card set"><h2>Strike zones</h2>
+      <label class="f">Wahoo wall depth (m)</label><div class="range2"><input type="number" id="sWMin" value="${s.wahooMin}"> to <input type="number" id="sWMax" value="${s.wahooMax}"></div>
+      <label class="f">Trolling speed target (kn)</label><div class="range2"><input type="number" id="sTMin" value="${s.trollMin}"> to <input type="number" id="sTMax" value="${s.trollMax}"></div>
+      <label class="f">Default FAD / mark zone radius (m)</label><input type="number" id="sRad" value="${s.defaultRadius}">
+      <label class="toggle">Zone alerts (vibrate + banner)<input type="checkbox" id="sAlerts" ${s.alerts ? 'checked' : ''}></label>
+      <label class="toggle">Alert beep<input type="checkbox" id="sBeep" ${s.beep ? 'checked' : ''}></label>
+      <label class="toggle">Online street map under the depth chart<input type="checkbox" id="sOnline" ${s.onlineMap ? 'checked' : ''}></label>
+      <p class="muted small">Turn the street map off offshore to use the saved depth chart only.</p>
+      ${S.gps.on ? '<button class="btn alt" id="sGpsOff">Turn GPS off</button>' : ''}</div>
+    <div class="card set"><h2>Data</h2>
+      <div class="mrow"><div><b>Conditions</b><br>${S.fetchedAt ? 'Updated ' + new Date(S.fetchedAt).toLocaleString() : 'Not loaded'}</div><button class="ghost" id="sRefresh">Refresh</button></div>
+      <div class="mrow"><div><b>Depth map</b><br>${S.bathyLoading ? 'Downloading…' : b ? `Saved on phone (${b.rows}×${b.cols} grid)` : esc(S.bathyErr || 'Not downloaded')}</div><button class="ghost" id="sBathy">Download again</button></div>
+      <div class="mrow"><div><b>Backup</b><br>Marks, catches and settings</div><button class="ghost" id="sBackup">Copy backup</button></div>
+      <label class="f">Open-Meteo API key (only needed once the app is sold)</label><input type="password" id="sKey" value="${esc(s.omKey)}" placeholder="Leave empty for personal / charter use" autocomplete="off"></div>
+    <div class="card center"><img src="icons/badge.png" alt="Ora Tautai" style="width:180px;height:180px"><p class="muted small">Ora Tautai 0.1 · Lean Fibertech<br>
+      Weather, swell, currents, sea temperature and tide model: Open-Meteo.com (CC BY 4.0) and its model providers.
+      Depth: NOAA SRTM15+ via ERDDAP. Street map: © OpenStreetMap contributors.<br>
+      <b>Depths and tides are approximate. Not for navigation.</b> Always use your chartplotter and check Windy before heading out.</p></div>`;
+    const num = (id, k) => { $(id).onchange = () => { const v = parseFloat($(id).value); if (!isNaN(v)) { s[k] = v; saveSettings(); if (k.startsWith('wahoo')) renderBathy(); refreshAll(); } }; };
+    num('sWMin', 'wahooMin'); num('sWMax', 'wahooMax'); num('sTMin', 'trollMin'); num('sTMax', 'trollMax'); num('sRad', 'defaultRadius');
+    $('sAlerts').onchange = e => { s.alerts = e.target.checked; saveSettings(); };
+    $('sBeep').onchange = e => { s.beep = e.target.checked; saveSettings(); unlockAudio(); };
+    $('sOnline').onchange = e => {
+      s.onlineMap = e.target.checked; saveSettings();
+      if (map) { if (s.onlineMap) tiles.addTo(map); else map.removeLayer(tiles); drawBathyLayer(); }
+    };
+    $('sKey').onchange = e => { s.omKey = e.target.value.trim(); saveSettings(); loadConditions(); };
+    $('sAdd').onclick = () => markDialog(null);
+    $('settings').querySelectorAll('[data-edit]').forEach(x => x.onclick = () => markDialog(S.marks.find(m => m.id === x.dataset.edit)));
+    $('sShare').onclick = () => copyText(JSON.stringify({ islandFisherMarks: ms }), 'Marks copied. Send them to your crew, who can use Import marks.');
+    $('sImport').onclick = importDialog;
+    $('sRefresh').onclick = loadConditions;
+    $('sBathy').onclick = () => loadBathy(true);
+    $('sBackup').onclick = () => copyText(JSON.stringify({ islandFisherBackup: 1, settings: S.settings, marks: S.marks, catches: S.catches, trips: S.trips }), 'Backup copied. Paste it into an email to yourself.');
+    if ($('sGpsOff')) $('sGpsOff').onclick = () => { stopGps(); renderSettings(); };
+    if ($('sInstall')) $('sInstall').onclick = async () => { const e = S.installEvt; S.installEvt = null; e.prompt(); await e.userChoice; renderSettings(); };
+  }
+  function importDialog() {
+    openDlg(`<h2>Import marks or a backup</h2><p class="muted small">Paste what a crew member shared, or your backup.</p>
+      <textarea id="impTxt" rows="8"></textarea><div class="err" id="impErr"></div>
+      <div class="dlgacts"><button type="button" class="btn alt" id="impNo">Cancel</button><button type="button" class="btn" id="impOk">Import</button></div>`, () => {
+      $('impNo').onclick = closeDlg;
+      $('impOk').onclick = () => {
+        try {
+          const j = JSON.parse($('impTxt').value);
+          const marks = j.islandFisherMarks || j.marks || [];
+          let added = 0;
+          marks.forEach(m => {
+            if (typeof m.lat !== 'number' || typeof m.lon !== 'number') return;
+            if (S.marks.some(x => x.id === m.id || (Math.abs(x.lat - m.lat) < 1e-5 && Math.abs(x.lon - m.lon) < 1e-5))) return;
+            S.marks.push(Object.assign({ regionId: R().id, type: 'mark', radius: S.settings.defaultRadius, notes: '' }, m)); added++;
+          });
+          if (j.islandFisherBackup) {
+            (j.catches || []).forEach(c => { if (!S.catches.some(x => x.id === c.id)) S.catches.push(c); });
+            (j.trips || []).forEach(t => { if (!S.trips.some(x => x.id === t.id)) S.trips.push(t); });
+            S.catches.sort((a, b) => b.t - a.t); saveCatches(); saveTrips();
+          }
+          saveMarks(); closeDlg(); refreshAll(); toast(added + ' marks imported', true);
+        } catch (e) { $('impErr').textContent = 'That text could not be read. Paste the whole thing.'; }
+      };
+    });
+  }
+
+  function refreshAll() {
+    if (S.view === 'cond') renderCond();
+    if (S.view === 'log') renderLog();
+    if (S.view === 'set') renderSettings();
+    if (map) renderMap();
+  }
+
+  // ----------------------------------------------------------------- buttons
+  $('btnTrip').onclick = () => { if (S.trip) stopTrip(); else startTrip(); };
+  $('btnCenter').onclick = () => {
+    S.follow = true; startGps();
+    if (S.gps.pos) map.setView([S.gps.pos.lat, S.gps.pos.lon], Math.max(map.getZoom(), 14));
+    else toast('Getting your GPS position…');
+  };
+  $('btnMark').onclick = () => {
+    if (!S.gps.pos) { toast('No GPS position yet. You can also long-press the map to add a mark.'); return; }
+    markDialog(null, S.gps.pos.lat, S.gps.pos.lon, 'hotspot');
+  };
+  $('btnCatchMap').onclick = catchDialog;
+  $('refreshBtn').onclick = loadConditions;
+  $('windyBtn').href = R().windy;
+  $('regionName').textContent = R().name;
+
+  window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); S.installEvt = e; if (S.view === 'set') renderSettings(); });
+
+  // ------------------------------------------------------------------ start
+  async function start() {
+    try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist(); } catch (e) { /* ignore */ }
+    // recover a trip that was running when the app was closed
+    const cur = await idb.get('current_trip');
+    if (cur && cur.pts && cur.pts.length) { await finishTrip(cur); }
+    renderCond();
+    loadConditions();
+    loadBathy(false);
+    setInterval(() => { if (S.view === 'cond' && S.cond) renderCond(); }, 5 * 60000);
+    if ('serviceWorker' in navigator && location.protocol === 'https:') {
+      navigator.serviceWorker.register('sw.js').catch(() => { /* ignore */ });
+    }
+  }
+  start();
+}

@@ -1,0 +1,40 @@
+name: Publish Ora Tautai
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download Rarotonga depth map (NOAA SRTM15+)
+        continue-on-error: true
+        run: |
+          mkdir -p data
+          curl -sf --max-time 120 -o data/bathy_rarotonga.json \
+            'https://coastwatch.pfeg.noaa.gov/erddap/griddap/srtm15plus.json?z%5B(-21.4000):1:(-21.0600)%5D%5B(-160.0000):1:(-159.5600)%5D' \
+          || rm -f data/bathy_rarotonga.json
+          ls -la data
+
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: .
+      - id: deployment
+        uses: actions/deploy-pages@v4

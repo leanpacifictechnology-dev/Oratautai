@@ -409,6 +409,7 @@
 
   // --------------------------------------------------------------------- map
   let planLayer = null, planDayShown = null, oceanLayer = null;
+  let contourLayer = null, ctrLabels = null, contourCache = null;
   let map = null, tiles = null, bathyLayer = null, markLayer = null, catchLayer = null, tripLine = null, viewLine = null, boat = null;
   const MCOL = { fad: '#d62828', mark: '#7b2cbf', hotspot: '#1b8e3e' };
   function initMap() {
@@ -434,6 +435,57 @@
     const g = IF.bathyGeom(S.bathy);
     bathyLayer = L.imageOverlay(S.bathyUrl, [[g.south, g.west], [g.north, g.east]], { opacity: S.settings.onlineMap ? 0.55 : 1 }).addTo(map);
     bathyLayer.bringToBack(); if (tiles && map.hasLayer(tiles)) tiles.bringToBack();
+    drawContours();
+  }
+  // ------------------------------------------------- depth contour lines
+  const depthOn = () => (S.settings.layers || {}).depth !== false;
+  const CONTOURS = [50, 100, 200, 300, 400, 500, 750, 1000, 1500, 2000, 3000];
+  function drawContours() {
+    if (!map) return;
+    if (!contourLayer) {
+      contourLayer = L.layerGroup().addTo(map);
+      ctrLabels = L.layerGroup().addTo(map);
+      map.on('zoomend', placeContourLabels);
+    }
+    contourLayer.clearLayers(); ctrLabels.clearLayers();
+    if (!S.bathy || !depthOn()) return;
+    const s = S.settings, levels = [...new Set(CONTOURS.concat([s.wahooMin, s.wahooMax]))].sort((a, b) => a - b);
+    const key = levels.join(',') + '|' + S.bathy.lats.length + 'x' + S.bathy.lons.length + '|' + S.bathy.z[0];
+    if (!contourCache || contourCache.key !== key) contourCache = { key, data: IF.contours(S.bathy, levels) };
+    contourCache.data.forEach(({ level, lines }) => {
+      const wahoo = level === s.wahooMin || level === s.wahooMax, major = level % 500 === 0 || level === 100;
+      const style = wahoo ? { color: '#ff7a00', weight: 2.6, opacity: 0.95 }
+        : { color: '#ffffff', weight: major ? 1.6 : 1, opacity: major ? 0.85 : 0.6, dashArray: level < 100 ? '4 4' : null };
+      lines.forEach(ln => {
+        L.polyline(ln, Object.assign({ interactive: false, smoothFactor: 1 }, style)).addTo(contourLayer);
+      });
+    });    placeContourLabels();
+  }
+  /** Depth numbers on the lines, spaced out on screen so they never pile up. Wahoo lines get first pick. */
+  function placeContourLabels() {
+    if (!ctrLabels) return;
+    ctrLabels.clearLayers();
+    if (!contourCache || !depthOn() || !S.bathy || map.getZoom() < 11) return;
+    const s = S.settings, placed = [], GAP_X = 52, GAP_Y = 20, EVERY = 260; // px
+    const order = contourCache.data.slice().sort((A, B) => {
+      const w = l => (l === s.wahooMin || l === s.wahooMax) ? 0 : (l % 500 === 0 || l === 100) ? 1 : 2;
+      return w(A.level) - w(B.level) || A.level - B.level;
+    });
+    order.forEach(({ level, lines }) => {
+      const wahoo = level === s.wahooMin || level === s.wahooMax;
+      lines.forEach(ln => {
+        let run = EVERY / 2, prev = null;
+        for (let i = 0; i < ln.length; i++) {
+          const q = map.latLngToContainerPoint(ln[i]);
+          if (prev) run += Math.hypot(q.x - prev.x, q.y - prev.y);
+          prev = q;
+          if (run < EVERY) continue;
+          if (placed.some(o => Math.abs(o.x - q.x) < GAP_X && Math.abs(o.y - q.y) < GAP_Y)) continue;
+          placed.push(q); run = 0;
+          L.marker(ln[i], { interactive: false, keyboard: false, icon: L.divIcon({ className: 'ctrlbl' + (wahoo ? ' w' : ''), iconSize: [44, 16], iconAnchor: [22, 8], html: level + ' m' }) }).addTo(ctrLabels);
+        }
+      });
+    });
   }
   function renderMap() {
     if (!map) return;
@@ -569,20 +621,23 @@
     $('kHide').onclick = () => { S.keyOpen = false; drawOcean(); };
   }
   function layersDialog() {
-    const Ls = S.settings.layers || (S.settings.layers = { edges: false, arrows: false, sst: false });
-    openDlg(`<h2>Map layers</h2><p class="muted small">Ocean currents and water temperature from the forecast model, for the day and time shown on the map plan.</p>
+    const Ls = S.settings.layers || (S.settings.layers = { edges: false, arrows: false, sst: false, depth: true });
+    openDlg(`<h2>Map layers</h2>
+      <label class="toggle big"><span><b>Depth lines</b><br><span class="muted small">Contour lines with the depth in metres. Your wahoo wall (${S.settings.wahooMin} and ${S.settings.wahooMax} m) is orange.</span></span><input type="checkbox" id="lyDepth" ${depthOn() ? 'checked' : ''}></label>
+      <p class="muted small">Ocean currents and water temperature from the forecast model, for the day and time shown on the map plan.</p>
       <label class="toggle big"><span><b>Current edges</b><br><span class="muted small">Where currents meet or the water temperature changes. Fish gather here.</span></span><input type="checkbox" id="lyEdges" ${Ls.edges ? 'checked' : ''}></label>
       <label class="toggle big"><span><b>Current arrows</b><br><span class="muted small">Which way the water is flowing, and how fast.</span></span><input type="checkbox" id="lyArrows" ${Ls.arrows ? 'checked' : ''}></label>
       <label class="toggle big"><span><b>Water temperature</b><br><span class="muted small">Blue is cooler water, red is warmer.</span></span><input type="checkbox" id="lySst" ${Ls.sst ? 'checked' : ''}></label>
       <div class="dlgacts"><button type="button" class="btn alt" id="lyRefresh">Refresh data</button><button type="button" class="btn" id="lyOk">Done</button></div>`, () => {
       const apply = () => {
-        const want = { edges: $('lyEdges').checked, arrows: $('lyArrows').checked, sst: $('lySst').checked };
+        const want = { edges: $('lyEdges').checked, arrows: $('lyArrows').checked, sst: $('lySst').checked, depth: $('lyDepth').checked };
+        if (want.depth !== depthOn()) { S.settings.layers = Object.assign({}, S.settings.layers, { depth: want.depth }); saveSettings(); drawContours(); }
         if ((want.edges || want.arrows || want.sst) && !OTA.isPro()) { closeDlg(); OTA.requirePro('Current edges'); return; }
         const was = layersOn();
         S.settings.layers = want; saveSettings(); drawOcean();
         if (!was && layersOn() && map && map.getZoom() > 10) { S.follow = false; map.setView([R().clat, R().clon], 10); }
       };
-      ['lyEdges', 'lyArrows', 'lySst'].forEach(id => { $(id).onchange = apply; });
+      ['lyEdges', 'lyArrows', 'lySst', 'lyDepth'].forEach(id => { $(id).onchange = apply; });
       $('lyRefresh').onclick = () => { loadOcean(true); closeDlg(); };
       $('lyOk').onclick = closeDlg;
     });

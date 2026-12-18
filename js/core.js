@@ -23,7 +23,7 @@
   const DEFAULT_SETTINGS = {
     regionId: 'rarotonga', wahooMin: 300, wahooMax: 400, defaultRadius: 500,
     trollMin: 12, trollMax: 14, alerts: true, beep: true, onlineMap: true, omKey: '',
-    layers: { edges: false, arrows: false, sst: false }
+    layers: { edges: false, arrows: false, sst: false, depth: true }
   };
 
   const SPECIES = ['Wahoo', 'Yellowfin tuna', 'Skipjack tuna', 'Mahi mahi', 'Blue marlin',
@@ -355,6 +355,83 @@
     if (d < 2000) return '#1e5189';
     return '#15396a';
   }
+
+  /** Depth contour lines from the depth grid (marching squares, joined into lines and smoothed).
+   *  Returns [{ level, lines: [[[lat, lon], ...], ...] }]. Depths in m (positive). */
+  function contours(b, levels) {
+    const g = bathyGeom(b), R_ = g.rows, C_ = g.cols;
+    const dep = (r, c) => { const v = b.z[r * C_ + c]; return v == null ? null : -v; };
+    const pt = (r, c) => [b.lats[0] - r * g.dLat, b.lons[0] + c * g.dLon];
+    const out = [];
+    levels.forEach(L0 => {
+      // edge key -> interpolated point; segments as pairs of edge keys
+      const segs = [], pts = new Map();
+      const ept = (r0, c0, r1, c1, a, bb) => {
+        const k = r0 + ',' + c0 + ',' + r1 + ',' + c1;
+        if (!pts.has(k)) {
+          const t = (L0 - a) / (bb - a), p0 = pt(r0, c0), p1 = pt(r1, c1);
+          pts.set(k, [p0[0] + (p1[0] - p0[0]) * t, p0[1] + (p1[1] - p0[1]) * t]);
+        }
+        return k;
+      };
+      for (let r = 0; r < R_ - 1; r++) for (let c = 0; c < C_ - 1; c++) {
+        const a = dep(r, c), bq = dep(r, c + 1), cq = dep(r + 1, c + 1), d = dep(r + 1, c);
+        if (a == null || bq == null || cq == null || d == null) continue;
+        const idx = (a > L0 ? 8 : 0) | (bq > L0 ? 4 : 0) | (cq > L0 ? 2 : 0) | (d > L0 ? 1 : 0);
+        if (idx === 0 || idx === 15) continue;
+        const T = () => ept(r, c, r, c + 1, a, bq), Rr = () => ept(r, c + 1, r + 1, c + 1, bq, cq),
+          B = () => ept(r + 1, c, r + 1, c + 1, d, cq), Lf = () => ept(r, c, r + 1, c, a, d);
+        const ctr = (a + bq + cq + d) / 4 > L0;
+        switch (idx) {
+          case 1: case 14: segs.push([Lf(), B()]); break;
+          case 2: case 13: segs.push([B(), Rr()]); break;
+          case 3: case 12: segs.push([Lf(), Rr()]); break;
+          case 4: case 11: segs.push([T(), Rr()]); break;
+          case 6: case 9: segs.push([T(), B()]); break;
+          case 7: case 8: segs.push([Lf(), T()]); break;
+          case 5: if (ctr) { segs.push([Lf(), T()]); segs.push([B(), Rr()]); } else { segs.push([Lf(), B()]); segs.push([T(), Rr()]); } break;
+          case 10: if (ctr) { segs.push([T(), Rr()]); segs.push([Lf(), B()]); } else { segs.push([Lf(), T()]); segs.push([B(), Rr()]); } break;
+        }
+      }
+      // join segments into lines
+      const adj = new Map(), used = new Array(segs.length).fill(false);
+      segs.forEach((s, i) => s.forEach(k => { if (!adj.has(k)) adj.set(k, []); adj.get(k).push(i); }));
+      const lines = [];
+      const walk = (start, i0) => {
+        const keys = [start]; let cur = start, si = i0;
+        while (si != null) {
+          used[si] = true;
+          const s = segs[si], nxt = s[0] === cur ? s[1] : s[0];
+          keys.push(nxt); cur = nxt;
+          si = (adj.get(cur) || []).find(j => !used[j]);
+        }
+        return keys;
+      };
+      // open lines first (start at ends), then closed loops
+      adj.forEach((list, k) => { if (list.length === 1 && !used[list[0]]) lines.push(walk(k, list[0])); });
+      segs.forEach((s, i) => { if (!used[i]) lines.push(walk(s[0], i)); });
+      const smooth = (p, closed) => { // Chaikin, 2 passes
+        for (let n = 0; n < 2 && p.length > 2; n++) {
+          const q = closed ? [] : [p[0]];
+          const m = closed ? p.length - 1 : p.length - 1;
+          for (let i = 0; i < m; i++) {
+            const A = p[i], Bp = p[i + 1];
+            q.push([A[0] * 0.75 + Bp[0] * 0.25, A[1] * 0.75 + Bp[1] * 0.25], [A[0] * 0.25 + Bp[0] * 0.75, A[1] * 0.25 + Bp[1] * 0.75]);
+          }
+          if (closed) q.push(q[0]); else q.push(p[p.length - 1]);
+          p = q;
+        }
+        return p;
+      };
+      out.push({
+        level: L0, lines: lines.filter(k => k.length >= 3).map(k => {
+          const p = k.map(x => pts.get(x)), closed = k[0] === k[k.length - 1];
+          return smooth(p, closed).map(v => [Math.round(v[0] * 1e5) / 1e5, Math.round(v[1] * 1e5) / 1e5]);
+        })
+      });
+    });
+    return out;
+  }
   /** Cell is "wahoo wall" if the depth range to its neighbours crosses the band. */
   function bandMask(b, lo, hi) {
     const g = bathyGeom(b), out = new Array(g.rows * g.cols).fill(false);
@@ -520,7 +597,7 @@
     parseLocal, nowLocal, dayStart, toReal, fromReal, hhmm, wday, dayLabel, dateTimeLabel, fmtDur, compass, compass8, norm,
     dayAstro, moonPhaseName, tideRates, findTides, knotsFactor, forecastUrl, marineUrl, buildDays,
     scoreDay, scoreColor, scoreLabel, recommend, parseCoord, fmtLat, fmtLon, distM, bearingTo,
-    parseBathy, bathyGeom, depthAt, depthColor, bandMask, csv,
+    parseBathy, bathyGeom, depthAt, depthColor, bandMask, contours, csv,
     oceanGrid, oceanUrl, parseOcean, oceanAt, bearingFrom, angleDiff, tideRange, strengthLabel, activity, activityLabel, tideStatus, pressureNote, uvNote, moonInfo
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = API;

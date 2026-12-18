@@ -138,7 +138,7 @@ dialog::backdrop{background:#0b3a5b99}
 .seg button.on{background:var(--sea);color:#fff;border-color:var(--sea)}
 .dlgacts{display:flex;gap:8px;justify-content:flex-end;margin-top:14px;flex-wrap:wrap}
 .err{color:var(--warn);font-weight:700;margin-top:8px}
-.toast{position:fixed;left:50%;top:42%;transform:translateX(-50%);background:var(--ink);color:#fff;padding:12px 18px;border-radius:14px;font-weight:700;font-size:16px;z-index:3000;opacity:0;pointer-events:none;transition:opacity .2s;max-width:92vw;text-align:center}
+.toast{position:fixed;left:50%;top:calc(var(--toph) + 150px + env(safe-area-inset-top));transform:translateX(-50%);background:var(--ink);color:#fff;padding:12px 18px;border-radius:14px;font-weight:700;font-size:16px;z-index:3000;opacity:0;pointer-events:none;transition:opacity .2s;max-width:92vw;text-align:center}
 .toast.show{opacity:1}
 .toast.good{background:var(--good)}
 
@@ -267,3 +267,15 @@ label.toggle.big input{width:28px;height:28px;flex:none}
 .oclegend .prow{display:flex;justify-content:space-between;align-items:center;gap:6px}
 .edgelbl{width:26px;height:26px;padding:0!important;border-radius:50%!important;display:flex;align-items:center;justify-content:center;font-size:13px!important}
 .troll{font-size:11px!important;padding:2px 7px!important}
+
+/* right-hand icon column */
+.hud{right:72px}
+.mapright{position:absolute;right:10px;top:8px;z-index:500;display:flex;flex-direction:column;gap:8px}
+.fab.cap{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1px;padding:0;width:56px;height:56px}
+.fab.cap .ic{font-size:20px;line-height:1;display:flex;align-items:center;justify-content:center;height:26px}
+.fab.cap .cp{font-size:10.5px;font-weight:800;line-height:1}
+.fab.cap .pdot{width:26px;height:26px;font-size:11px}
+.fab.small.on{background:#d946ef;color:#fff}
+.mapbtns .fab.small{width:52px;height:52px}
+path.pulse{animation:pulse 1.2s ease-in-out infinite}
+@keyframes pulse{0%,100%{stroke-opacity:1}50%{stroke-opacity:.3}}

@@ -509,9 +509,10 @@
     oceanLayer.clearLayers();
     const lg = $('oceanLegend'), Ls = S.settings.layers || {};
     $('btnLayers').classList.toggle('on', !!layersOn());
+    $('btnKey').classList.toggle('hidden', !layersOn());
     if (!layersOn()) { lg.classList.add('hidden'); return; }
     lg.classList.remove('hidden');
-    if (!S.ocean) { lg.className = 'oclegend chipmode'; lg.innerHTML = `<span class="chip">${S.oceanLoading ? 'Loading currents…' : esc(S.oceanErr || 'Loading currents…')}</span>`; if (!S.oceanLoading) loadOcean(); return; }
+    if (!S.ocean) { lg.className = 'oclegend'; lg.innerHTML = `${S.oceanLoading ? 'Loading currents…' : esc(S.oceanErr || 'Loading currents…')}`; if (!S.oceanLoading) loadOcean(); return; }
     const o = IF.oceanAt(S.ocean, oceanHour()), half = o.step / 2;
     const sstCol = v => {
       if (v == null || o.sstMin == null) return null;
@@ -558,12 +559,7 @@
       L.marker([c.lat, c.lon], { interactive: false, icon: L.divIcon({ className: '', iconSize: [40, 40], iconAnchor: [20, 20],
         html: `<svg viewBox="-20 -20 40 40" width="40" height="40" style="transform:rotate(${c.dir}deg)"><line x1="0" y1="${len / 2}" x2="0" y2="${-len / 2 + 5}" stroke="${col}" stroke-width="3"/><path d="M-5 ${-len / 2 + 7} L0 ${-len / 2} L5 ${-len / 2 + 7} Z" fill="${col}"/></svg>` }) }).addTo(oceanLayer);
     });
-    if (!S.keyOpen) {
-      lg.className = 'oclegend chipmode';
-      lg.innerHTML = `<button class="chip" id="kOpen">ⓘ Map key</button>`;
-      $('kOpen').onclick = () => { S.keyOpen = true; drawOcean(); };
-      return;
-    }
+    if (!S.keyOpen) { lg.className = 'oclegend hidden'; return; }
     lg.className = 'oclegend';
     lg.innerHTML = `<div class="prow"><b>Ocean ${IF.dayLabel(IF.dayStart(o.hourT))} ${IF.hhmm(o.hourT)}</b><button class="hidebtn" id="kHide" aria-label="Hide">✕</button></div>
       ${Ls.edges ? '<div><i class="lgsw" style="background:#d946ef"></i> Current edges: currents meeting or water temperature changing. Check here for bait and birds.</div>' : ''}
@@ -599,12 +595,9 @@
     if (!pl) { card.innerHTML = '<b>Loading conditions…</b>'; return; }
     if (!pro()) {
       if (planDayShown !== 'free') { planDayShown = 'free'; renderBathy(); }
-      if (!S.planOpen) {
-        card.className = 'plancard chipmode';
-        card.innerHTML = `<button class="chip" id="pOpen">🔒 Map plan ▸</button>`;
-        $('pOpen').onclick = () => { S.planOpen = true; drawPlan(plan()); };
-        return;
-      }
+      $('btnPlan').innerHTML = '<span class="ic">🔒</span><span class="cp">Plan</span>';
+      $('btnTroll').classList.add('hidden'); S.trollPt = null;
+      if (!S.planOpen) { card.className = 'plancard hidden'; return; }
       card.className = 'plancard';
       card.innerHTML = `<div class="prow"><b>🔒 Today's map plan</b><button class="hidebtn" id="pHide" aria-label="Hide">✕</button></div><div class="prow2 small">Green troll zone, ranked FADs and zone alerts come with Pro.</div>
         <button class="btn" id="pUnlock" style="margin-top:6px;width:100%">${OTA.state.user ? 'Upgrade to Pro' : 'Try Pro free'}</button>`;
@@ -622,19 +615,15 @@
         if (!band[i * g.cols + j]) continue;
         if (IF.angleDiff(IF.bearingFrom(r.clat, r.clon, b.lats[i], b.lons[j]), rec.lee) <= 12) { la += b.lats[i]; lo += b.lons[j]; n++; }
       }
-      if (n) {
-        L.marker([la / n, lo / n], { interactive: false, icon: L.divIcon({ className: '', iconSize: [70, 24], iconAnchor: [35, 12], html: '<div class="troll">Troll</div>' }) }).addTo(planLayer);
-      }
-    }
+      S.trollPt = n ? [la / n, lo / n] : null;
+    } else S.trollPt = null;
+    S.trollText = rec.light ? 'Light wind: troll any side of the wall' : `Troll the ${rec.side} wall`;
     const arrow = (deg, cls) => deg == null ? '' : `<span class="parr ${cls}" style="transform:rotate(${deg}deg)">➤</span>`;
     const tag = d.rel === 0 ? 'Today' : d.rel < 0 ? `${-d.rel} d ago` : d.rel === 1 ? 'Tomorrow' : `+${d.rel} d`;
     const top = rec.ranked.slice(0, 3).map((p, i) => `<b class="rank r${i + 1}">${i + 1}</b>${esc(p.m.name.replace(/ FAD$/i, ''))}`).join(' ');
-    if (!S.planOpen) {
-      card.className = 'plancard chipmode';
-      card.innerHTML = `<button class="chip" id="pOpen"><span class="pdot" style="background:${IF.scoreColor(d.score)}">${d.score}</span> ${tag} · Plan ▸</button>`;
-      $('pOpen').onclick = () => { S.planOpen = true; drawPlan(plan()); };
-      return;
-    }
+    $('btnPlan').innerHTML = `<span class="ic"><span class="pdot" style="background:${IF.scoreColor(d.score)}">${d.score}</span></span><span class="cp">Plan</span>`;
+    $('btnTroll').classList.toggle('hidden', !S.trollPt && !rec.light);
+    if (!S.planOpen) { card.className = 'plancard hidden'; return; }
     card.className = 'plancard';
     card.innerHTML = `<div class="prow"><button id="pPrev" aria-label="Previous day">‹</button><b id="pTitle">${tag} · ${IF.dayLabel(d.date)}</b><button id="pNext" aria-label="Next day">›</button><button class="hidebtn" id="pHide" aria-label="Hide">✕</button></div>
       <div class="prow2"><span class="pdot" style="background:${IF.scoreColor(d.score)}">${d.score}</span> Best ${IF.hhmm(d.bestStart)}–${IF.hhmm(d.bestEnd)}</div>
@@ -1039,6 +1028,20 @@
   };
   $('btnCatchMap').onclick = catchDialog;
   $('btnLayers').onclick = layersDialog;
+  $('btnPlan').onclick = () => { S.planOpen = !S.planOpen; S.keyOpen = false; renderMap(); };
+  $('btnKey').onclick = () => { S.keyOpen = !S.keyOpen; S.planOpen = false; renderMap(); };
+  let trollMark = null, trollTimer = null;
+  $('btnTroll').onclick = () => {
+    if (!map) return;
+    const pl = plan();
+    toast((S.trollText || 'Troll the wall') + ` at ${S.settings.trollMin}–${S.settings.trollMax} kn, with a wire trace.`, true);
+    if (!S.trollPt) return;
+    S.follow = false;
+    map.flyTo(S.trollPt, 12, { duration: 0.8 });
+    if (trollMark) map.removeLayer(trollMark);
+    trollMark = L.circleMarker(S.trollPt, { radius: 26, color: '#16a34a', weight: 4, fillColor: '#22e05a', fillOpacity: 0.25, className: 'pulse' }).addTo(map);
+    clearTimeout(trollTimer); trollTimer = setTimeout(() => { if (trollMark) { map.removeLayer(trollMark); trollMark = null; } }, 6000);
+  };
   $('refreshBtn').onclick = loadConditions;
   $('windyBtn').href = R().windy;
   $('regionName').textContent = R().name;

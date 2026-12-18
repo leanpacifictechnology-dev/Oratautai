@@ -141,3 +141,13 @@ dialog::backdrop{background:#0b3a5b99}
 .toast{position:fixed;left:50%;top:42%;transform:translateX(-50%);background:var(--ink);color:#fff;padding:12px 18px;border-radius:14px;font-weight:700;font-size:16px;z-index:3000;opacity:0;pointer-events:none;transition:opacity .2s;max-width:92vw;text-align:center}
 .toast.show{opacity:1}
 .toast.good{background:var(--good)}
+
+/* tide & fish chart */
+svg.tchart{width:100%;height:auto;display:block;margin-top:4px}
+svg.tchart .ax{font:600 13px system-ui,sans-serif;fill:#5b6b76}
+svg.tchart .tl{font:800 16px system-ui,sans-serif}
+svg.tchart .st{font:800 14px system-ui,sans-serif;fill:#b07d00}
+.tstat{margin:0 0 4px;font-size:15px}
+.legend{display:flex;flex-wrap:wrap;gap:6px 14px;font-size:12px;color:var(--muted);margin-top:6px}
+.legend i.lg{display:inline-block;width:12px;height:12px;border-radius:3px;margin-right:4px;vertical-align:-2px}
+.lg.day{background:#cfe9f6}.lg.major{background:#ffd54a99}.lg.minor{background:#ffd54a55}

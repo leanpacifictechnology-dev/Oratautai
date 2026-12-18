@@ -141,6 +141,67 @@
     const tg = $('toggleHrs'); if (tg) tg.onclick = () => { S.allHours = !S.allHours; renderCond(); };
   }
 
+  // Tide curve + sunrise/sunset + solunar bands + fish activity per hour (SVG)
+  function tideChart(d, n, isToday) {
+    const W = 640, H = 330, x0 = 44, x1 = 628, yT = 46, yB = 214, fy = 236;
+    const X = t => x0 + (t - d.date) / IF.D * (x1 - x0);
+    const a = d.astro, sea = d.hours.map(h => h.sea), vals = sea.filter(v => v != null);
+    let s = `<svg class="tchart" viewBox="0 0 ${W} ${H}" role="img" aria-label="Tide and fish activity chart">`;
+    // night / day
+    s += `<rect x="${x0}" y="${yT}" width="${x1 - x0}" height="${fy + 62 - yT}" fill="#d9dee2"/>`;
+    if (a.sunrise != null && a.sunset != null) s += `<rect x="${X(a.sunrise)}" y="${yT}" width="${X(a.sunset) - X(a.sunrise)}" height="${fy + 62 - yT}" fill="#cfe9f6"/>`;
+    // solunar bands
+    a.majors.forEach(t => { s += `<rect x="${X(t - IF.H)}" y="${yT}" width="${X(t + IF.H) - X(t - IF.H)}" height="${fy + 62 - yT}" fill="#ffd54a" opacity=".38"/>`; });
+    a.minors.forEach(t => { s += `<rect x="${X(t - IF.H / 2)}" y="${yT}" width="${X(t + IF.H / 2) - X(t - IF.H / 2)}" height="${fy + 62 - yT}" fill="#ffd54a" opacity=".2"/>`; });
+    // tide curve
+    if (vals.length > 2) {
+      let lo = Math.min(...vals), hi = Math.max(...vals); const pad = Math.max(0.08, (hi - lo) * 0.25); lo -= pad; hi += pad;
+      const Y = v => yB - (v - lo) / (hi - lo) * (yB - yT - 20);
+      // y grid labels
+      const step = (hi - lo) > 1.2 ? 0.5 : 0.25;
+      for (let g = Math.ceil(lo / step) * step; g <= hi; g += step) {
+        s += `<line x1="${x0}" x2="${x1}" y1="${Y(g)}" y2="${Y(g)}" stroke="#ffffff" stroke-width="1"/><text x="${x0 - 6}" y="${Y(g) + 4}" text-anchor="end" class="ax">${g.toFixed(step < 0.5 ? 2 : 1)}</text>`;
+      }
+      const pts = d.hours.map((h, i) => h.sea == null ? null : [X(h.t), Y(h.sea)]).filter(Boolean);
+      // smooth with a Catmull-Rom spline
+      let path = `M${pts[0][0].toFixed(1)} ${pts[0][1].toFixed(1)}`;
+      for (let i = 0; i < pts.length - 1; i++) {
+        const p0 = pts[i - 1] || pts[i], p1 = pts[i], p2 = pts[i + 1], p3 = pts[i + 2] || p2;
+        const c1 = [p1[0] + (p2[0] - p0[0]) / 6, p1[1] + (p2[1] - p0[1]) / 6], c2 = [p2[0] - (p3[0] - p1[0]) / 6, p2[1] - (p3[1] - p1[1]) / 6];
+        path += ` C${c1[0].toFixed(1)} ${c1[1].toFixed(1)} ${c2[0].toFixed(1)} ${c2[1].toFixed(1)} ${p2[0].toFixed(1)} ${p2[1].toFixed(1)}`;
+      }
+      s += `<path d="${path}" fill="none" stroke="#1aa3e0" stroke-width="3.5"/>`;
+      d.tides.forEach(t => {
+        const x = X(t.time), y = Y(t.height), col = t.high ? '#1f7fc0' : '#d03a3a';
+        s += `<circle cx="${x}" cy="${y}" r="6" fill="${col}" stroke="#fff" stroke-width="2"/>`;
+        s += `<text x="${Math.min(x1 - 30, Math.max(x0 + 30, x))}" y="${t.high ? y - 12 : y + 22}" text-anchor="middle" class="tl" fill="${col}">${IF.hhmm(t.time)}</text>`;
+      });
+    } else {
+      s += `<text x="${(x0 + x1) / 2}" y="${(yT + yB) / 2}" text-anchor="middle" class="tl" fill="#5b6b76">No tide data</text>`;
+    }
+    // sunrise / sunset markers
+    [[a.sunrise, '↑'], [a.sunset, '↓']].forEach(([t, arw]) => {
+      if (t == null) return;
+      const x = X(t);
+      s += `<line x1="${x}" x2="${x}" y1="${yT - 4}" y2="${fy + 62}" stroke="#e0a100" stroke-width="1.5" stroke-dasharray="4 3"/>`;
+      s += `<circle cx="${x}" cy="${yT - 18}" r="7" fill="#f4b400"/><text x="${x}" y="${yT - 30}" text-anchor="middle" class="st">${arw} ${IF.hhmm(t)}</text>`;
+    });
+    // fish activity per hour
+    const fish = (cx, cy) => `<path transform="translate(${cx - 10} ${cy - 6}) scale(1.12)" d="M0 5 Q6 -1 13 5 Q6 11 0 5 Z M12 5 L18 0 L18 10 Z" fill="#5d8fb1"/>`;
+    const hw = (x1 - x0) / 24;
+    d.hours.forEach(h => {
+      const lv = IF.activity(h.score), cx = X(h.t) + hw / 2;
+      if (!lv) { s += `<text x="${cx}" y="${fy + 54}" text-anchor="middle" class="ax">-</text>`; return; }
+      for (let k = 0; k < lv; k++) s += fish(cx, fy + 50 - k * 17);
+    });
+    // now line
+    if (isToday) { const x = X(n); s += `<line x1="${x}" x2="${x}" y1="${yT}" y2="${fy + 62}" stroke="#16a34a" stroke-width="2.5"/>`; }
+    // x axis
+    for (let hh = 0; hh <= 24; hh += 2) s += `<text x="${x0 + hh / 24 * (x1 - x0)}" y="${H - 4}" text-anchor="middle" class="ax">${hh}h</text>`;
+    s += `<text x="4" y="${yT - 4}" class="ax">m</text></svg>`;
+    return s;
+  }
+
   function dayHtml(d) {
     const n = now(), a = d.astro, rec = IF.recommend(d, myMarks(), R(), S.settings);
     let note = '';
@@ -149,21 +210,25 @@
     const isToday = IF.dayStart(n) === d.date;
     const nowPct = ((n - d.date) / IF.D) * 100;
 
-    const bars = d.hours.map(h => `<i style="height:${Math.max(2, h.score)}%;background:${IF.scoreColor(h.score)}" title="${IF.hhmm(h.t)} ${h.score}"></i>`).join('');
-    const seaVals = d.hours.map(h => h.sea);
-    const nn = seaVals.filter(v => v != null);
-    let tideSvg = '<p class="muted">No tide data</p>';
-    if (nn.length > 2) {
-      let lo = Math.min(...nn), hi = Math.max(...nn); if (hi - lo < 0.1) { hi += 0.05; lo -= 0.05; }
-      const pts = seaVals.map((v, i) => v == null ? null : [i / (seaVals.length - 1) * 240, 95 - (v - lo) / (hi - lo) * 85]).filter(Boolean);
-      const line = pts.map((p, i) => (i ? 'L' : 'M') + p[0].toFixed(1) + ' ' + p[1].toFixed(1)).join(' ');
-      const fill = line + ` L${pts[pts.length - 1][0].toFixed(1)} 100 L${pts[0][0].toFixed(1)} 100 Z`;
-      const nowX = isToday ? (nowPct / 100 * 240).toFixed(1) : null;
-      tideSvg = `<svg class="tide" viewBox="0 0 240 100" preserveAspectRatio="none">
-        <path d="${fill}" fill="#4fa3d133"/><path d="${line}" fill="none" stroke="#1e5189" stroke-width="2.5" vector-effect="non-scaling-stroke"/>
-        ${nowX ? `<line x1="${nowX}" x2="${nowX}" y1="0" y2="100" stroke="#0d1f2b" stroke-width="2" vector-effect="non-scaling-stroke"/>` : ''}</svg>
-        <div class="barlbl">${[0, 3, 6, 9, 12, 15, 18, 21].map(h => `<span>${String(h).padStart(2, '0')}</span>`).join('')}</div>`;
-    }
+    const chart = tideChart(d, n, isToday);
+    const allTides = (S.cond && S.cond.tides) || [];
+    const ts = isToday ? IF.tideStatus(allTides, n) : null;
+    const mi = IF.moonInfo(IF.toReal(isToday ? n : d.date + 12 * IF.H, off()));
+    const daylight = d.hours.filter(h => h.t >= (a.sunrise || 0) - IF.H && h.t <= (a.sunset || 0));
+    const pick = (arr, f) => arr.map(f).filter(v => v != null);
+    const sstAll = pick(d.hours, h => h.sst);
+    const sstAvg = sstAll.length ? sstAll.reduce((x, y) => x + y, 0) / sstAll.length : null;
+    const d3 = S.cond.days.find(x => x.date === d.date - 3 * IF.D);
+    const sst3 = d3 ? pick(d3.hours, h => h.sst) : [];
+    const sstAvg3 = sst3.length ? sst3.reduce((x, y) => x + y, 0) / sst3.length : null;
+    const nowH = isToday ? d.hours.find(h => new Date(h.t).getUTCHours() === new Date(n).getUTCHours()) : d.hours.find(h => h.t === d.bestStart);
+    const pn = nowH ? IF.pressureNote(nowH.pTrend) : null;
+    const uvMax = Math.max(...pick(d.hours, h => h.uv), -1);
+    const rainMax = Math.max(...pick(daylight, h => h.rainP), -1);
+    const airs = pick(daylight, h => h.air);
+    const actNames = ['Low', 'Average', 'High', 'Very high'];
+    const dayAct = IF.activity(d.score);
+    const fmtCount = ms => { const days = Math.floor(ms / IF.D), hrs = Math.round((ms % IF.D) / IF.H); return days ? `${days} d ${hrs} h` : `${hrs} h`; };
     const per = (arr, mins) => arr.length ? arr.map(t => IF.hhmm(t - mins * 60000) + '–' + IF.hhmm(t + mins * 60000)).join(', ') : '–';
     const hrs = S.allHours ? d.hours : d.hours.filter(h => { const hr = new Date(h.t).getUTCHours(); return hr >= 4 && hr <= 20; });
     const arrow = deg => deg == null ? '' : `<span class="arr" style="transform:rotate(${deg}deg)">↑</span>`;
@@ -188,19 +253,33 @@
     <div class="card where"><h2>Where to go</h2><ul>
       ${rec.lines.map(l => `<li class="${l.warn ? 'warn' : ''}">${l.strong ? '<b>' + esc(l.t) + '</b>' : esc(l.t)}</li>`).join('')}
     </ul><a class="linkbtn" href="${R().windy}" target="_blank" rel="noopener">Confirm the wind on Windy →</a></div>
-    <div class="card"><h2>Hourly fishing score</h2>
-      <div class="bars">${bars}${isToday ? `<span class="now" style="left:${nowPct}%"></span>` : ''}</div>
-      <div class="barlbl">${[0, 3, 6, 9, 12, 15, 18, 21].map(h => `<span>${String(h).padStart(2, '0')}</span>`).join('')}</div>
-      <p class="muted small">Score = bite windows + moving tide + moon periods, minus wind and swell.</p></div>
-    <div class="card"><h2>Tides</h2>
-      <div class="tides">${d.tides.length ? d.tides.map(t => `<span>${t.high ? 'High' : 'Low'} ${IF.hhmm(t.time)} (${t.height >= 0 ? '+' : ''}${t.height.toFixed(2)} m)</span>`).join('') : '<span class="muted">No tide turns found</span>'}</div>
-      ${tideSvg}</div>
-    <div class="card"><h2>Sun, moon &amp; bite periods</h2><div class="kv">
-      <span>Sunrise / sunset</span><span>${IF.hhmm(a.sunrise)} / ${IF.hhmm(a.sunset)}</span>
-      <span>Moon</span><span>${a.phaseName}, ${Math.round(a.illum * 100)}% lit</span>
+    <div class="card"><h2>Tides &amp; fish activity</h2>
+      ${ts ? `<p class="tstat"><b>${ts.rising ? '▲ Rising' : '▼ Falling'}</b> · ${ts.next.high ? 'high' : 'low'} tide in ${Math.floor(ts.mins / 60)} h ${ts.mins % 60} min (${IF.hhmm(ts.next.time)}, ${ts.next.height >= 0 ? '+' : ''}${ts.next.height.toFixed(2)} m)</p>` : ''}
+      ${chart}
+      <div class="legend"><span><i class="lg day"></i>Daylight</span><span><i class="lg major"></i>Major period</span><span><i class="lg minor"></i>Minor period</span><span>🐟 = fish activity</span></div>
+      <div class="kv" style="margin-top:8px">
+        <span>Tide turns</span><span>${d.tides.length ? d.tides.map(t => `${t.high ? 'High' : 'Low'} ${IF.hhmm(t.time)}`).join(' · ') : '–'}</span>
+        <span>Tide range</span><span>${d.range != null ? d.range.toFixed(2) + ' m' : '–'}</span>
+        <span>Tide strength</span><span>${IF.strengthLabel(d.strength)}</span>
+        <span>Fish activity</span><span>${actNames[dayAct]} (best ${IF.hhmm(d.bestStart)}–${IF.hhmm(d.bestEnd)})</span></div>
+      <p class="muted small">Fish activity combines the bite windows, moving water, the moon periods and the weather. More fish on the chart means a better hour.</p></div>
+    <div class="card"><h2>Moon &amp; solunar periods</h2><div class="kv">
+      <span>Moon</span><span>${a.phaseName}, ${Math.round(a.illum * 100)}% lit, ${mi.age.toFixed(1)} days old</span>
       <span>Moonrise / set</span><span>${IF.hhmm(a.moonrise)} / ${IF.hhmm(a.moonset)}</span>
-      <span>Major periods</span><span>${per(a.majors, 60)}</span>
-      <span>Minor periods</span><span>${per(a.minors, 30)}</span></div></div>
+      <span>Moon overhead</span><span>${IF.hhmm(a.overhead)}${a.underfoot != null ? ' · underfoot ' + IF.hhmm(a.underfoot) : ''}</span>
+      <span>Major periods (2 h)</span><span>${per(a.majors, 60)}</span>
+      <span>Minor periods (1 h)</span><span>${per(a.minors, 30)}</span>
+      ${mi.next.map(x => `<span>${x.n}</span><span>${IF.dateTimeLabel(IF.fromReal(x.real, off()))} <span class="muted">(in ${fmtCount(x.real - IF.toReal(n, off()))})</span></span>`).join('')}
+      </div><p class="muted small">Major periods (moon overhead or underfoot) are usually the strongest bites. Around new and full moon, spring tides push the most water.</p></div>
+    <div class="card"><h2>Weather &amp; water</h2><div class="kv">
+      <span>Sunrise / sunset</span><span>${IF.hhmm(a.sunrise)} / ${IF.hhmm(a.sunset)}</span>
+      <span>Air pressure</span><span>${nowH && nowH.press != null ? Math.round(nowH.press) + ' hPa' + (pn ? ' · ' + pn.t : '') : '–'}</span>
+      ${pn ? `<span></span><span class="muted" style="font-weight:400">${pn.n}</span>` : ''}
+      <span>Sea temperature</span><span>${sstAvg != null ? sstAvg.toFixed(1) + ' °C' : '–'}${sstAvg != null && sstAvg3 != null ? ` (${sstAvg - sstAvg3 >= 0 ? '+' : ''}${(sstAvg - sstAvg3).toFixed(1)} °C vs 3 days before)` : ''}</span>
+      <span>Air temperature</span><span>${airs.length ? Math.round(Math.min(...airs)) + '–' + Math.round(Math.max(...airs)) + ' °C' : '–'}</span>
+      <span>Rain chance</span><span>${rainMax >= 0 ? Math.round(rainMax) + '% (daylight max)' : '–'}</span>
+      <span>UV index (max)</span><span>${uvMax >= 0 ? IF.uvNote(uvMax) : '–'}</span>
+      </div></div>
     <div class="card"><div class="rowbtn"><h2>Hour by hour</h2><button class="ghost" id="toggleHrs">${S.allHours ? '04–20 only' : 'All 24 h'}</button></div>
       <table class="hrs"><thead><tr><th>Time</th><th>Score</th><th>Wind kn</th><th>Swell</th><th>Current kn</th><th>SST</th><th>Tide</th></tr></thead>
       <tbody>${rows}</tbody></table>

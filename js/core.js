@@ -137,7 +137,7 @@
     const host = key ? 'https://customer-api.open-meteo.com' : 'https://api.open-meteo.com';
     const q = new URLSearchParams({
       latitude: r.clat, longitude: r.clon,
-      hourly: 'wind_speed_10m,wind_direction_10m,wind_gusts_10m,cloud_cover,precipitation',
+      hourly: 'wind_speed_10m,wind_direction_10m,wind_gusts_10m,cloud_cover,precipitation,precipitation_probability,pressure_msl,uv_index,temperature_2m',
       wind_speed_unit: 'kn', timezone: r.tz, past_days: past, forecast_days: future + 1
     });
     if (key) q.set('apikey', key);
@@ -163,7 +163,8 @@
     const ft = (fh.time || []), mt = (mh.time || []);
     const mi = new Map(mt.map((s, i) => [s, i]));
     const W = col(fh, 'wind_speed_10m'), WD_ = col(fh, 'wind_direction_10m'), G = col(fh, 'wind_gusts_10m'),
-      CL = col(fh, 'cloud_cover'), RN = col(fh, 'precipitation');
+      CL = col(fh, 'cloud_cover'), RN = col(fh, 'precipitation'), RP = col(fh, 'precipitation_probability'),
+      PR = col(fh, 'pressure_msl'), UV = col(fh, 'uv_index'), TA = col(fh, 'temperature_2m');
     const WV = col(mh, 'wave_height'), SW = col(mh, 'swell_wave_height'), SP = col(mh, 'swell_wave_period'),
       SD = col(mh, 'swell_wave_direction'), CU = col(mh, 'ocean_current_velocity'), CD = col(mh, 'ocean_current_direction'),
       SST = col(mh, 'sea_surface_temperature'), SL = col(mh, 'sea_level_height_msl');
@@ -179,7 +180,9 @@
         t: parseLocal(s), wind: at(W, i), windDir: at(WD_, i), gust: at(G, i), cloud: at(CL, i), rain: at(RN, i),
         wave: at(WV, j), swell: at(SW, j), swellP: at(SP, j), swellDir: at(SD, j),
         cur: cu == null ? null : cu * cf, curDir: at(CD, j), sst: at(SST, j), sea: at(SL, j),
-        rate: j == null ? 0 : rates[j], score: 0
+        rate: j == null ? 0 : rates[j], score: 0,
+        rainP: at(RP, i), press: at(PR, i), uv: at(UV, i), air: at(TA, i),
+        pTrend: (at(PR, i) != null && at(PR, i - 3) != null) ? at(PR, i) - at(PR, i - 3) : null
       };
     });
     const today = dayStart(nowLocal(off));
@@ -193,7 +196,10 @@
       scoreDay(day);
       return day;
     });
-    return { days, offset: off };
+    const ranges = days.map(d => tideRange(d)).filter(v => v != null);
+    const maxRange = ranges.length ? Math.max(...ranges) : null;
+    days.forEach(d => { d.range = tideRange(d); d.strength = (d.range != null && maxRange) ? d.range / maxRange : null; });
+    return { days, offset: off, tides };
   }
 
   // --------------------------------------------------------------- scoring
@@ -223,7 +229,10 @@
     const sw = h.swell != null ? h.swell : (h.wave || 0);
     if (sw > 3.5) w -= 25; else if (sw > 2.5) w -= 10;
 
-    Object.assign(h, { bite, tide, sol, moon, wx: w });
+    let pr = 0;
+    if (h.pTrend != null) { if (h.pTrend <= -1) pr = 5; else if (h.pTrend >= 2) pr = -5; }
+    w += pr;
+    Object.assign(h, { bite, tide, sol, moon, wx: w, pr });
     h.score = Math.max(0, Math.min(100, Math.round((bite + tide + sol + moon) / 70 * 100) + w));
   }
 
@@ -365,6 +374,72 @@
     return out;
   }
 
+  // ------------------------------------------------------------- extras
+  function tideRange(d) {
+    const v = d.hours.map(h => h.sea).filter(x => x != null);
+    return v.length > 6 ? Math.max(...v) - Math.min(...v) : null;
+  }
+  function strengthLabel(s) {
+    if (s == null) return '–';
+    return s >= 0.85 ? 'Spring tides: strong water movement' : s >= 0.6 ? 'Medium tides' : 'Neap tides: weak water movement';
+  }
+  /** 0..3 fish, like an activity scale */
+  const activity = score => score >= 75 ? 3 : score >= 60 ? 2 : score >= 45 ? 1 : 0;
+  const activityLabel = a => ['Low', 'Average', 'High', 'Very high'][a];
+
+  /** Status of the tide at local time t using the global list of turns. */
+  function tideStatus(tides, t) {
+    const next = tides.find(x => x.time > t);
+    const prev = [...tides].reverse().find(x => x.time <= t);
+    if (!next) return null;
+    return { rising: next.high, next, prev, mins: Math.round((next.time - t) / 60000) };
+  }
+
+  function pressureNote(trend) {
+    if (trend == null) return null;
+    if (trend <= -1.5) return { t: 'Falling fast', n: 'Weather change coming. Fish often feed hard before it, but watch the sea.' };
+    if (trend <= -0.5) return { t: 'Falling', n: 'Usually a good bite as the pressure drops.' };
+    if (trend >= 1.5) return { t: 'Rising fast', n: 'After a front the bite is often slow. Fish deeper and slower.' };
+    if (trend >= 0.5) return { t: 'Rising', n: 'The bite usually picks up as it settles.' };
+    return { t: 'Steady', n: 'Stable conditions. Fish follow the tide and the bite windows.' };
+  }
+
+  function uvNote(uv) {
+    if (uv == null) return '–';
+    const v = Math.round(uv);
+    if (v >= 11) return v + ' Extreme: cover up fully, shade and hat, sunscreen every hour';
+    if (v >= 8) return v + ' Very high: long sleeves, hat, sunglasses and sunscreen';
+    if (v >= 6) return v + ' High: hat and sunscreen, shade in the middle of the day';
+    if (v >= 3) return v + ' Moderate: sunscreen';
+    return v + ' Low';
+  }
+
+  /** Moon age in days and the next new / first quarter / full / last quarter (real ms). */
+  function moonInfo(realMs) {
+    const SYN = 29.530588;
+    const ph = SunCalc.getMoonIllumination(new Date(realMs)).phase;
+    const targets = [{ p: 0, n: 'New moon' }, { p: 0.25, n: 'First quarter' }, { p: 0.5, n: 'Full moon' }, { p: 0.75, n: 'Last quarter' }];
+    const out = [];
+    let prev = ph;
+    for (let k = 1; k <= 31 * 24 && out.length < 4; k++) {
+      const t = realMs + k * H, cur = SunCalc.getMoonIllumination(new Date(t)).phase;
+      targets.forEach(tg => {
+        if (out.some(o => o.n === tg.n)) return;
+        const crossed = tg.p === 0 ? (cur < prev) : (prev < tg.p && cur >= tg.p);
+        if (crossed) {
+          // refine to the minute
+          let lo = t - H, hi = t;
+          const f = x => { const v = SunCalc.getMoonIllumination(new Date(x)).phase; return tg.p === 0 ? (v < 0.5) : (v >= tg.p); };
+          for (let i = 0; i < 12; i++) { const mid = (lo + hi) / 2; if (f(mid)) hi = mid; else lo = mid; }
+          out.push({ n: tg.n, real: hi });
+        }
+      });
+      prev = cur;
+    }
+    out.sort((a, b) => a.real - b.real);
+    return { age: ph * SYN, phase: ph, next: out };
+  }
+
   // -------------------------------------------------------------- catches
   function csv(catches) {
     const esc = s => '"' + String(s == null ? '' : s).replace(/"/g, '""') + '"';
@@ -382,7 +457,8 @@
     parseLocal, nowLocal, dayStart, toReal, fromReal, hhmm, wday, dayLabel, dateTimeLabel, fmtDur, compass, compass8, norm,
     dayAstro, moonPhaseName, tideRates, findTides, knotsFactor, forecastUrl, marineUrl, buildDays,
     scoreDay, scoreColor, scoreLabel, recommend, parseCoord, fmtLat, fmtLon, distM, bearingTo,
-    parseBathy, bathyGeom, depthAt, depthColor, bandMask, csv
+    parseBathy, bathyGeom, depthAt, depthColor, bandMask, csv,
+    tideRange, strengthLabel, activity, activityLabel, tideStatus, pressureNote, uvNote, moonInfo
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = API;
   else root.IF = API;

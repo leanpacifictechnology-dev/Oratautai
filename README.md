@@ -1,4 +1,4 @@
-# Ora Tautai (web app v0.1)
+# Oro Tautai (web app v0.1)
 
 This is a fishing app for Rarotonga that runs in Chrome and installs to your home screen like a normal app.
 
@@ -12,7 +12,7 @@ Everything you enter stays on your phone. The app keeps working offshore once it
 ## Put it online (free, GitHub Pages)
 1. Use the GitHub repo `Oratautai` (it must be public for free Pages hosting) and upload all the files in this folder, including the `.github` folder.
 2. In the repo, go to **Settings → Pages → Source** and choose **GitHub Actions**.
-3. Open the **Actions** tab. "Publish Ora Tautai" runs for about a minute.
+3. Open the **Actions** tab. "Publish Oro Tautai" runs for about a minute.
 4. Your app is now at `https://leanpacifictechnology-dev.github.io/Oratautai/`.
 
 ## Install on the phone

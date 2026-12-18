@@ -1,4 +1,4 @@
-/* Ora Tautai - core logic (no DOM). Works in the browser and in Node for tests.
+/* Oro Tautai - core logic (no DOM). Works in the browser and in Node for tests.
  *
  * Time convention: "local ms" = region wall-clock time stored as if it were UTC.
  * e.g. 05:00 in Rarotonga -> Date.UTC(y,m,d,5,0). Real UTC ms = localMs - offsetSec*1000.

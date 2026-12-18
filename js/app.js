@@ -400,6 +400,9 @@
       if (S.settings.onlineMap && b.z[i] != null && b.z[i] >= 0) continue; // show the real island from the street map
       const col = IF.depthColor(b.z[i], band[i], hot);
       if (!col) continue;
+      const dep = b.z[i] == null ? 0 : -b.z[i];
+      cx.globalAlpha = (band[i] || dep <= 600) ? 1 : Math.max(0, 1 - (dep - 600) / 1400); // fades away by ~2000 m
+      if (cx.globalAlpha <= 0.02) continue;
       cx.fillStyle = col; cx.fillRect(c * px, r * px, px, px);
     }
     S.bathyUrl = cv.toDataURL('image/png');
@@ -602,6 +605,8 @@
         const lat = top - (y + 0.5) / H * spanLa, lon = left + (x + 0.5) / W * spanLo;
         if (!offshore(lat, lon)) continue;
         const rgba = fn({ score: interp(SCg, lat, lon), sst: interp(STg, lat, lon) }); if (!rgba) continue;
+        const edge = Math.min(x, y, W - 1 - x, H - 1 - y) / (K * 2.5); // fade over the outer ~2.5 grid cells
+        if (edge < 1) rgba[3] = Math.round(rgba[3] * Math.max(0, edge));
         img.data.set(rgba, (y * W + x) * 4);
       }
       cx.putImageData(img, 0, 0);

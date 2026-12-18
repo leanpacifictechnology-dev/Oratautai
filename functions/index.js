@@ -20,6 +20,26 @@ const env = k => (process.env[k] || '').trim();
 const list = k => env(k).split(',').map(s => s.trim().toLowerCase()).filter(Boolean);
 const bciCfg = () => ({ enabled: env('BCI_ENABLED'), merchantId: env('BCI_MERCHANT_ID'), apiKey: env('BCI_API_KEY'), gatewayUrl: env('BCI_GATEWAY_URL') });
 const DAY = 86400000;
+// Default admin accounts: any Google-verified email on these domains (override with the ADMIN_DOMAINS secret).
+const DEFAULT_ADMIN_DOMAINS = 'leanpacifictechnology.com';
+
+/** Admin if: phone in ADMIN_PHONES, or a Google-verified email in ADMIN_EMAILS / on an admin domain. */
+function isAdminUser(u) {
+  const phone = (u.phoneNumber || '').toLowerCase();
+  if (phone && list('ADMIN_PHONES').includes(phone)) return true;
+  const email = (u.email || '').toLowerCase();
+  if (!email || !u.emailVerified) return false;
+  const domains = (env('ADMIN_DOMAINS') || DEFAULT_ADMIN_DOMAINS).split(',').map(s => s.trim().toLowerCase()).filter(Boolean);
+  return list('ADMIN_EMAILS').includes(email) || domains.includes(email.split('@')[1]);
+}
+async function applyAdmin(uid) {
+  const u = await admin.auth().getUser(uid);
+  if (isAdminUser(u) && !(u.customClaims && u.customClaims.admin)) {
+    await admin.auth().setCustomUserClaims(uid, Object.assign({}, u.customClaims, { admin: true }));
+    return true;
+  }
+  return !!(u.customClaims && u.customClaims.admin);
+}
 
 function addMonths(fromMs, months) {
   const d = new Date(fromMs); d.setUTCMonth(d.getUTCMonth() + months); return d.getTime();
@@ -56,13 +76,7 @@ exports.onUserCreated = onDocumentCreated('users/{uid}', async event => {
       createdAt: admin.firestore.FieldValue.serverTimestamp()
     });
   }
-  try {
-    const u = await admin.auth().getUser(uid);
-    const phone = (u.phoneNumber || data.phone || '').toLowerCase(), email = (u.email || data.email || '').toLowerCase();
-    if ((phone && list('ADMIN_PHONES').includes(phone)) || (email && list('ADMIN_EMAILS').includes(email))) {
-      await admin.auth().setCustomUserClaims(uid, Object.assign({}, u.customClaims, { admin: true }));
-    }
-  } catch (e) { console.error('admin check', e); }
+  try { await applyAdmin(uid); } catch (e) { console.error('admin check', e); }
 });
 
 // Start a payment: card (BCI hosted page) if switched on, otherwise bank transfer reference.
@@ -118,6 +132,12 @@ async function activate(paymentId, method) {
   await ref.set({ status: 'paid', paidAt: admin.firestore.FieldValue.serverTimestamp(), confirmedBy: method }, { merge: true });
   return p;
 }
+
+// Called by the app after login, so existing admin accounts get their admin flag too.
+exports.checkAdmin = onCall(async req => {
+  const { uid } = needAuth(req);
+  return { admin: await applyAdmin(uid) };
+});
 
 exports.adminConfirmPayment = onCall(async req => {
   needAdmin(req);

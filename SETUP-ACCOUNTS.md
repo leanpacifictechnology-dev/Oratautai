@@ -21,7 +21,8 @@ Accounts stay **off** until Firebase is set up. Until then the app keeps working
    - Under **Secrets**, add:
      - `FIREBASE_SERVICE_ACCOUNT`: paste the whole JSON file
      - `ADMIN_PHONES`: your mobile, e.g. `+68255123` (comma-separate more than one)
-     - `ADMIN_EMAILS`: your Google email
+     - `ADMIN_EMAILS`: optional extra admin emails
+     - Admins by default: any Google account on **@leanpacifictechnology.com**. To change that, add an `ADMIN_DOMAINS` secret.
    - Under **Variables**, add `FIREBASE_PROJECT_ID`: your project ID (shown in Project settings)
 
 ## 3. Bank of the Cook Islands card payments

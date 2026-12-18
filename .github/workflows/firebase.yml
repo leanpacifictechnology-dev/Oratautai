@@ -23,6 +23,7 @@ jobs:
           cat > functions/.env <<EOF
           ADMIN_PHONES=${{ secrets.ADMIN_PHONES }}
           ADMIN_EMAILS=${{ secrets.ADMIN_EMAILS }}
+          ADMIN_DOMAINS=${{ secrets.ADMIN_DOMAINS }}
           BCI_ENABLED=${{ secrets.BCI_ENABLED }}
           BCI_MERCHANT_ID=${{ secrets.BCI_MERCHANT_ID }}
           BCI_API_KEY=${{ secrets.BCI_API_KEY }}

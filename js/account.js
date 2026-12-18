@@ -56,6 +56,9 @@ window.OTA = (function () {
         if (entUnsub) { entUnsub(); entUnsub = null; }
         if (u) {
           try { const tok = await u.getIdTokenResult(); A.admin = !!tok.claims.admin; } catch (e) { /* ignore */ }
+          if (!A.admin) {
+            try { const r = await fns.httpsCallable('checkAdmin')({}); if (r.data && r.data.admin) { await u.getIdToken(true); A.admin = true; } } catch (e) { /* offline */ }
+          }
           try { const p = await db.collection('users').doc(u.uid).get(); A.profile = p.exists ? p.data() : null; } catch (e) { /* offline */ }
           entUnsub = db.collection('entitlements').doc(u.uid).onSnapshot(s => { A.ent = s.exists ? s.data() : null; emit(); }, () => emit());
           if (!A.profile) setTimeout(() => showProfileForm(), 300);

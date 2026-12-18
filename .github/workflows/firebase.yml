@@ -1,0 +1,36 @@
+name: Deploy Oro Tautai backend (Firebase)
+
+on:
+  push:
+    branches: [ main ]
+    paths: [ 'functions/**', 'firestore.rules', 'firebase.json', '.github/workflows/firebase.yml' ]
+  workflow_dispatch:
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    # Runs only once the Firebase secrets have been added to the repo
+    if: ${{ vars.FIREBASE_PROJECT_ID != '' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Install function packages
+        run: npm ci --prefix functions
+      - name: Write function settings (kept out of the public repo)
+        run: |
+          cat > functions/.env <<EOF
+          ADMIN_PHONES=${{ secrets.ADMIN_PHONES }}
+          ADMIN_EMAILS=${{ secrets.ADMIN_EMAILS }}
+          BCI_ENABLED=${{ secrets.BCI_ENABLED }}
+          BCI_MERCHANT_ID=${{ secrets.BCI_MERCHANT_ID }}
+          BCI_API_KEY=${{ secrets.BCI_API_KEY }}
+          BCI_GATEWAY_URL=${{ secrets.BCI_GATEWAY_URL }}
+          EOF
+      - name: Sign in to Google Cloud
+        uses: google-github-actions/auth@v2
+        with:
+          credentials_json: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+      - name: Deploy functions and security rules
+        run: npx --yes firebase-tools@13 deploy --only functions,firestore:rules --project "${{ vars.FIREBASE_PROJECT_ID }}" --non-interactive --force

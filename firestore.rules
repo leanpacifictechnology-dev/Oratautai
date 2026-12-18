@@ -1,0 +1,21 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{db}/documents {
+    function signedIn() { return request.auth != null; }
+    function me(uid) { return signedIn() && request.auth.uid == uid; }
+    function isAdmin() { return signedIn() && request.auth.token.admin == true; }
+
+    match /users/{uid} {
+      allow read: if me(uid) || isAdmin();
+      allow create, update: if me(uid)
+        && request.resource.data.keys().hasOnly(['name', 'email', 'phone', 'marketing', 'regionId', 'createdAt', 'updatedAt'])
+        && request.resource.data.name is string && request.resource.data.name.size() < 100;
+      allow delete: if false;
+      match /marks/{id}   { allow read, write: if me(uid); }
+      match /catches/{id} { allow read, write: if me(uid); }
+    }
+    // plans and payments are only ever written by Cloud Functions
+    match /entitlements/{uid} { allow read: if me(uid) || isAdmin(); allow write: if false; }
+    match /payments/{id} { allow read: if isAdmin() || (signedIn() && resource.data.uid == request.auth.uid); allow write: if false; }
+  }
+}

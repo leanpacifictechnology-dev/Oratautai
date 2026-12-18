@@ -32,6 +32,8 @@ jobs:
           || rm -f data/bathy_rarotonga.json
           ls -la data
 
+      - name: Remove server files from the web site
+        run: rm -rf functions firestore.rules firebase.json
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:

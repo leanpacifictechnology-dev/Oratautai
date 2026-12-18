@@ -1,0 +1,36 @@
+/* Oro Tautai - business settings. Edit this file to change prices, bank details or Firebase. */
+window.OT_CONFIG = {
+  // Paste the Firebase web config here (Firebase console → Project settings → Your apps → Web app).
+  // While this is null the app runs with everything unlocked and no accounts (as before).
+  firebase: null,
+  functionsRegion: 'australia-southeast1',
+
+  currency: 'NZD',
+  trialDays: 14,
+  plans: [
+    {
+      id: 'free', name: 'Free', monthly: 0, yearly: 0,
+      features: ['Today\'s conditions & fishing score', 'Tide & fish activity chart', 'Live GPS, speed & depth', 'Catch log on this phone']
+    },
+    {
+      id: 'pro', name: 'Pro', monthly: 9.99, yearly: 99, popular: true,
+      features: ['Everything in Free', '5-day forecast + past 5 days', 'Map plan: green troll zone & ranked FADs', 'Strike-zone alerts (vibrate + beep)', 'Cloud backup of marks & catches']
+    },
+    {
+      id: 'charter', name: 'Charter', monthly: 29.99, yearly: 299,
+      features: ['Everything in Pro', 'For skippers & charter operators', 'Up to 5 crew phones (coming soon)', 'Priority support']
+    }
+  ],
+
+  // Shown when card payments are not switched on yet, or as an alternative.
+  bankTransfer: {
+    enabled: true,
+    bank: 'Bank of the Cook Islands',
+    accountName: 'Lean Fibertech Ltd',
+    accountNumber: 'XXXX-XXXXXX-XX',   // <-- fill in
+    note: 'Use the reference below so we can match your payment. Your plan is switched on within 24 hours.'
+  },
+
+  support: { email: 'support@leanfibertech.com', phone: '+682 XX XXX' },  // <-- check
+  company: 'Lean Fibertech Ltd, Rarotonga, Cook Islands'
+};

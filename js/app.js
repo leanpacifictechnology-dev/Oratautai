@@ -62,6 +62,13 @@
     clearTimeout(toastT); toastT = setTimeout(() => { t.className = 'toast'; }, 4500);
   }
 
+  window.OT_toast = toast;
+  window.OT_data = {
+    get: k => (k === 'marks' ? S.marks : S.catches),
+    set: (k, arr) => { if (k === 'marks') { S.marks = arr; saveMarks(); } else { S.catches = arr.sort((a, b) => b.t - a.t); saveCatches(); } refreshAll(); }
+  };
+  const pro = () => OTA.isPro();
+
   // ------------------------------------------------------------- navigation
   function show(v) {
     S.view = v;
@@ -71,6 +78,7 @@
     if (v === 'log') renderLog();
     if (v === 'set') renderSettings();
     if (v === 'cond') renderCond();
+    if (v === 'acct') OTA.renderAccount();
   }
   document.querySelectorAll('#nav button').forEach(b => b.addEventListener('click', () => show(b.dataset.v)));
 
@@ -130,13 +138,23 @@
     const day = selDay();
     $('dayStrip').innerHTML = S.cond.days.map(d => {
       const tag = d.rel === 0 ? 'Today' : d.rel < 0 ? 'Past' : '+' + d.rel;
+      const locked = d.rel !== 0 && !pro();
       return `<button class="day${d.rel < 0 ? ' past' : ''}${d === day ? ' sel' : ''}" data-d="${d.date}" role="tab">
         <small>${tag}</small><b>${IF.wday(d.date)} ${new Date(d.date).getUTCDate()}</b>
-        <span class="dot" style="background:${IF.scoreColor(d.score)}">${d.score}</span></button>`;
+        ${locked ? '<span class="dot lock">🔒</span>' : `<span class="dot" style="background:${IF.scoreColor(d.score)}">${d.score}</span>`}</button>`;
     }).join('');
     $('dayStrip').querySelectorAll('.day').forEach(b => b.onclick = () => { S.sel = +b.dataset.d; renderCond(); });
     const selEl = $('dayStrip').querySelector('.sel');
     if (selEl && !S._stripScrolled) { selEl.scrollIntoView({ inline: 'center', block: 'nearest' }); S._stripScrolled = true; }
+    if (day.rel !== 0 && !pro()) {
+      $('dayDetail').innerHTML = `<div class="card locked center"><div class="lockic">🔒</div><h2>${IF.dayLabel(day.date)} is a Pro feature</h2>
+        <p>See the fishing score, best times, tides and where to go for the next 5 days, and look back over the last 5.</p>
+        <button class="btn big" id="unlockDays">${OTA.state.user ? 'Upgrade to Pro' : 'Start ' + (OT_CONFIG.trialDays || 14) + '-day free trial'}</button>
+        <button class="ghost" id="backToday">Back to today</button></div>`;
+      $('unlockDays').onclick = () => OTA.requirePro('The 5-day forecast');
+      $('backToday').onclick = () => { S.sel = null; renderCond(); };
+      return;
+    }
     $('dayDetail').innerHTML = dayHtml(day);
     const tg = $('toggleHrs'); if (tg) tg.onclick = () => { S.allHours = !S.allHours; renderCond(); };
   }
@@ -325,7 +343,7 @@
   const SECTOR = 55; // degrees either side of the leeward bearing
   function renderBathy() {
     const b = S.bathy; if (!b) return;
-    const pl = plan(), lee = pl && pl.rec.lee != null ? pl.rec.lee : null, light = !pl || pl.rec.light;
+    const pl = OTA.isPro() ? plan() : null, lee = pl && pl.rec.lee != null ? pl.rec.lee : null, light = !pl || pl.rec.light;
     const r = R();
     const g = IF.bathyGeom(b), px = 1; // 1 px per cell; the map smooths it when zoomed
     const cv = document.createElement('canvas'); cv.width = g.cols * px; cv.height = g.rows * px;
@@ -375,7 +393,7 @@
     if (!map) return;
     markLayer.clearLayers();
     const pl = plan();
-    const rank = new Map(); if (pl) pl.rec.ranked.forEach((p, i) => rank.set(p.m.id, i + 1));
+    const rank = new Map(); if (pl && pro()) pl.rec.ranked.forEach((p, i) => rank.set(p.m.id, i + 1));
     myMarks().forEach(m => {
       const col = MCOL[m.type] || '#333', inZ = S.zones.has(m.id);
       L.circle([m.lat, m.lon], { radius: m.radius, color: col, weight: 2, fillColor: col, fillOpacity: inZ ? 0.4 : 0.15 })
@@ -413,6 +431,14 @@
     planLayer.clearLayers();
     const card = $('planCard');
     if (!pl) { card.innerHTML = '<b>Loading conditions…</b>'; return; }
+    if (!pro()) {
+      if (planDayShown !== 'free') { planDayShown = 'free'; renderBathy(); }
+      card.classList.remove('mini');
+      card.innerHTML = `<div class="prow2"><b>🔒 Today's map plan</b></div><div class="prow2 small">Green troll zone, ranked FADs and zone alerts come with Pro.</div>
+        <button class="btn" id="pUnlock" style="margin-top:6px;width:100%">${OTA.state.user ? 'Upgrade to Pro' : 'Try Pro free'}</button>`;
+      $('pUnlock').onclick = () => OTA.requirePro('The map plan');
+      return;
+    }
     const { d, rec } = pl, h = rec.hour, r = R();
     if (planDayShown !== d.date + '|' + rec.lee) { planDayShown = d.date + '|' + rec.lee; renderBathy(); }
     // "Troll here" label on the leeward wall
@@ -560,7 +586,7 @@
     if (changed && map) renderMap();
   }
   function alertZone(msg, strong) {
-    if (!S.settings.alerts) return;
+    if (!S.settings.alerts || !pro()) return;
     try { navigator.vibrate && navigator.vibrate(strong ? [600, 250, 600, 250, 600] : [300]); } catch (e) { /* ignore */ }
     beep(strong ? 3 : 1);
     toast(msg, strong);
@@ -624,7 +650,7 @@
       f.querySelectorAll('#mt button').forEach(b => b.onclick = () => { t = b.dataset.t; f.querySelectorAll('#mt button').forEach(x => x.classList.toggle('on', x === b)); });
       $('mCancel').onclick = closeDlg;
       if (m) $('mDel').onclick = () => {
-        S.marks = S.marks.filter(x => x.id !== m.id); S.zones.delete(m.id); saveMarks(); closeDlg(); refreshAll(); toast(m.name + ' deleted');
+        S.marks = S.marks.filter(x => x.id !== m.id); S.zones.delete(m.id); saveMarks(); OTA.pushItem('marks', m, true); closeDlg(); refreshAll(); toast(m.name + ' deleted');
       };
       $('mSave').onclick = () => {
         const la = IF.parseCoord($('mLat').value, true, r.clat), lo = IF.parseCoord($('mLon').value, false, r.clon);
@@ -637,7 +663,7 @@
         };
         const i = S.marks.findIndex(x => x.id === rec.id);
         if (i >= 0) S.marks[i] = rec; else S.marks.push(rec);
-        saveMarks(); closeDlg(); refreshAll(); toast(rec.name + ' saved', true);
+        saveMarks(); OTA.pushItem('marks', rec); closeDlg(); refreshAll(); toast(rec.name + ' saved', true);
       };
     });
   }
@@ -684,7 +710,7 @@
           lure: $('cLure').value.trim(), notes: $('cNotes').value.trim(), t,
           lat: g ? S.gps.pos.lat : null, lon: g ? S.gps.pos.lon : null, tripId: S.trip ? S.trip.id : null, cond: snapshot(t)
         });
-        saveCatches(); closeDlg(); refreshAll(); toast(sp + ' logged', true);
+        saveCatches(); OTA.pushItem('catches', S.catches[0]); closeDlg(); refreshAll(); toast(sp + ' logged', true);
       };
     });
   }
@@ -705,6 +731,7 @@
         <div class="acts"><button class="ghost danger" data-del="${c.id}">Delete</button></div></div>`).join('')
         : '<p class="muted center pad">No catches yet. Log every fish. The app saves the time, spot, tide, moon, wind and sea temperature, so over time you can see what really works.</p>';
       el.querySelectorAll('[data-del]').forEach(b => b.onclick = () => confirmDlg('Delete this catch?', () => {
+        OTA.pushItem('catches', { id: b.dataset.del }, true);
         S.catches = S.catches.filter(x => x.id !== b.dataset.del); saveCatches(); refreshAll();
       }));
     } else {
@@ -843,6 +870,14 @@
     // recover a trip that was running when the app was closed
     const cur = await idb.get('current_trip');
     if (cur && cur.pts && cur.pts.length) { await finishTrip(cur); }
+    $('acctBtn').onclick = () => show('acct');
+    OTA.onChange(st => {
+      if (!st.user && S.view === 'acct') OTA.renderAccount();
+      refreshAll(); if (S.bathy) renderBathy();
+      let welcomed = false; try { welcomed = !!localStorage.getItem('ot_welcomed'); } catch (e) { /* ignore */ }
+      if (OTA.enabled && st.ready && !st.user && !welcomed && !S._welcomeShown) { S._welcomeShown = true; OTA.showWelcome(); }
+    });
+    OTA.init();
     renderCond();
     loadConditions();
     loadBathy(false);

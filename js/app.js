@@ -511,7 +511,7 @@
     $('btnLayers').classList.toggle('on', !!layersOn());
     if (!layersOn()) { lg.classList.add('hidden'); return; }
     lg.classList.remove('hidden');
-    if (!S.ocean) { lg.innerHTML = S.oceanLoading ? 'Loading currents…' : esc(S.oceanErr || 'Loading currents…'); if (!S.oceanLoading) loadOcean(); return; }
+    if (!S.ocean) { lg.className = 'oclegend chipmode'; lg.innerHTML = `<span class="chip">${S.oceanLoading ? 'Loading currents…' : esc(S.oceanErr || 'Loading currents…')}</span>`; if (!S.oceanLoading) loadOcean(); return; }
     const o = IF.oceanAt(S.ocean, oceanHour()), half = o.step / 2;
     const sstCol = v => {
       if (v == null || o.sstMin == null) return null;
@@ -548,7 +548,7 @@
         if (picks.length < 3 && c.score >= 0.7 && picks.every(p => IF.distM(p.lat, p.lon, c.lat, c.lon) > 15000)) picks.push(c);
       });
       picks.forEach((c, i) => {
-        L.marker([c.lat, c.lon], { icon: L.divIcon({ className: '', iconSize: [96, 26], iconAnchor: [48, 13], html: `<div class="edgelbl">Edge ${i + 1}</div>` }) })
+        L.marker([c.lat, c.lon], { icon: L.divIcon({ className: '', iconSize: [28, 28], iconAnchor: [14, 14], html: `<div class="edgelbl">${i + 1}</div>` }) })
           .on('click', () => toast(`Current edge ${i + 1}: ${c.spd.toFixed(1)} kn to the ${IF.compass(c.dir)}${c.sst != null ? ', water ' + c.sst.toFixed(1) + ' °C' : ''}`)).addTo(oceanLayer);
       });
     }
@@ -558,11 +558,19 @@
       L.marker([c.lat, c.lon], { interactive: false, icon: L.divIcon({ className: '', iconSize: [40, 40], iconAnchor: [20, 20],
         html: `<svg viewBox="-20 -20 40 40" width="40" height="40" style="transform:rotate(${c.dir}deg)"><line x1="0" y1="${len / 2}" x2="0" y2="${-len / 2 + 5}" stroke="${col}" stroke-width="3"/><path d="M-5 ${-len / 2 + 7} L0 ${-len / 2} L5 ${-len / 2 + 7} Z" fill="${col}"/></svg>` }) }).addTo(oceanLayer);
     });
-    lg.innerHTML = `<b>Ocean ${IF.dayLabel(IF.dayStart(o.hourT))} ${IF.hhmm(o.hourT)}</b>
+    if (!S.keyOpen) {
+      lg.className = 'oclegend chipmode';
+      lg.innerHTML = `<button class="chip" id="kOpen">ⓘ Map key</button>`;
+      $('kOpen').onclick = () => { S.keyOpen = true; drawOcean(); };
+      return;
+    }
+    lg.className = 'oclegend';
+    lg.innerHTML = `<div class="prow"><b>Ocean ${IF.dayLabel(IF.dayStart(o.hourT))} ${IF.hhmm(o.hourT)}</b><button class="hidebtn" id="kHide" aria-label="Hide">✕</button></div>
       ${Ls.edges ? '<div><i class="lgsw" style="background:#d946ef"></i> Current edges: currents meeting or water temperature changing. Check here for bait and birds.</div>' : ''}
       ${Ls.arrows ? '<div>➤ Current direction. A longer, darker arrow means a stronger current.</div>' : ''}
       ${Ls.sst && o.sstMin != null ? `<div><i class="lgsw" style="background:linear-gradient(90deg,#2563eb,#22c5c2,#ef4444)"></i> Water ${o.sstMin.toFixed(1)}–${o.sstMax.toFixed(1)} °C</div>` : ''}
       <div class="muted">Model forecast on a ~9 km grid. Small rips off the reef won't show.${S.oceanErr ? ' ' + esc(S.oceanErr) : ''}</div>`;
+    $('kHide').onclick = () => { S.keyOpen = false; drawOcean(); };
   }
   function layersDialog() {
     const Ls = S.settings.layers || (S.settings.layers = { edges: false, arrows: false, sst: false });
@@ -591,10 +599,17 @@
     if (!pl) { card.innerHTML = '<b>Loading conditions…</b>'; return; }
     if (!pro()) {
       if (planDayShown !== 'free') { planDayShown = 'free'; renderBathy(); }
-      card.classList.remove('mini');
-      card.innerHTML = `<div class="prow2"><b>🔒 Today's map plan</b></div><div class="prow2 small">Green troll zone, ranked FADs and zone alerts come with Pro.</div>
+      if (!S.planOpen) {
+        card.className = 'plancard chipmode';
+        card.innerHTML = `<button class="chip" id="pOpen">🔒 Map plan ▸</button>`;
+        $('pOpen').onclick = () => { S.planOpen = true; drawPlan(plan()); };
+        return;
+      }
+      card.className = 'plancard';
+      card.innerHTML = `<div class="prow"><b>🔒 Today's map plan</b><button class="hidebtn" id="pHide" aria-label="Hide">✕</button></div><div class="prow2 small">Green troll zone, ranked FADs and zone alerts come with Pro.</div>
         <button class="btn" id="pUnlock" style="margin-top:6px;width:100%">${OTA.state.user ? 'Upgrade to Pro' : 'Try Pro free'}</button>`;
       $('pUnlock').onclick = () => OTA.requirePro('The map plan');
+      $('pHide').onclick = () => { S.planOpen = false; drawPlan(plan()); };
       return;
     }
     const { d, rec } = pl, h = rec.hour, r = R();
@@ -608,21 +623,27 @@
         if (IF.angleDiff(IF.bearingFrom(r.clat, r.clon, b.lats[i], b.lons[j]), rec.lee) <= 12) { la += b.lats[i]; lo += b.lons[j]; n++; }
       }
       if (n) {
-        L.marker([la / n, lo / n], { interactive: false, icon: L.divIcon({ className: '', iconSize: [120, 34], iconAnchor: [60, 17], html: '<div class="troll">Troll here</div>' }) }).addTo(planLayer);
+        L.marker([la / n, lo / n], { interactive: false, icon: L.divIcon({ className: '', iconSize: [70, 24], iconAnchor: [35, 12], html: '<div class="troll">Troll</div>' }) }).addTo(planLayer);
       }
     }
     const arrow = (deg, cls) => deg == null ? '' : `<span class="parr ${cls}" style="transform:rotate(${deg}deg)">➤</span>`;
     const tag = d.rel === 0 ? 'Today' : d.rel < 0 ? `${-d.rel} d ago` : d.rel === 1 ? 'Tomorrow' : `+${d.rel} d`;
     const top = rec.ranked.slice(0, 3).map((p, i) => `<b class="rank r${i + 1}">${i + 1}</b>${esc(p.m.name.replace(/ FAD$/i, ''))}`).join(' ');
-    card.classList.toggle('mini', !!S.planMini);
-    card.innerHTML = `<div class="prow"><button id="pPrev" aria-label="Previous day">‹</button><b id="pTitle" title="Tap to show less / more">${tag} · ${IF.dayLabel(d.date)} ${S.planMini ? '▴' : '▾'}</b><button id="pNext" aria-label="Next day">›</button></div>
+    if (!S.planOpen) {
+      card.className = 'plancard chipmode';
+      card.innerHTML = `<button class="chip" id="pOpen"><span class="pdot" style="background:${IF.scoreColor(d.score)}">${d.score}</span> ${tag} · Plan ▸</button>`;
+      $('pOpen').onclick = () => { S.planOpen = true; drawPlan(plan()); };
+      return;
+    }
+    card.className = 'plancard';
+    card.innerHTML = `<div class="prow"><button id="pPrev" aria-label="Previous day">‹</button><b id="pTitle">${tag} · ${IF.dayLabel(d.date)}</b><button id="pNext" aria-label="Next day">›</button><button class="hidebtn" id="pHide" aria-label="Hide">✕</button></div>
       <div class="prow2"><span class="pdot" style="background:${IF.scoreColor(d.score)}">${d.score}</span> Best ${IF.hhmm(d.bestStart)}–${IF.hhmm(d.bestEnd)}</div>
       ${h ? `<div class="prow2">Wind ${arrow(h.windDir != null ? IF.norm(h.windDir + 180) - 90 : null, 'w')} ${h.wind != null ? Math.round(h.wind) + ' kn ' + IF.compass(h.windDir) : '–'} · Current ${arrow(h.curDir != null ? h.curDir - 90 : null, 'c')} ${h.cur != null ? h.cur.toFixed(1) + ' kn' : '–'}</div>` : ''}
       <div class="prow2"><i class="gsw"></i>${rec.light ? 'Light wind: troll any side of the wall' : `Troll the <b>${rec.side}</b> wall (green)`}</div>
       ${top ? `<div class="prow2">FADs: ${top}</div>` : ''}`;
     const days = S.cond ? S.cond.days : [];
     const idx = days.indexOf(d);
-    $('pTitle').onclick = () => { S.planMini = !S.planMini; drawPlan(plan()); };
+    $('pHide').onclick = () => { S.planOpen = false; drawPlan(plan()); };
     $('pPrev').disabled = idx <= 0; $('pNext').disabled = idx < 0 || idx >= days.length - 1;
     $('pPrev').onclick = () => { if (idx > 0) { S.sel = days[idx - 1].date; renderMap(); } };
     $('pNext').onclick = () => { if (idx < days.length - 1) { S.sel = days[idx + 1].date; renderMap(); } };
@@ -633,7 +654,7 @@
     const p = S.gps.pos, s = S.settings;
     let h = '';
     if (!S.gps.on) {
-      h = `<div class="hudcard"><b>GPS is off.</b> <span class="small">Tap ◎ to see your position, or ▶ Start trip to record.</span></div>`;
+      h = `<button class="chip" id="hudGps">◎ GPS off: tap to turn on</button>`;
     } else if (!p) {
       h = `<div class="hudcard">Waiting for GPS fix…</div>`;
     } else {
@@ -651,6 +672,7 @@
     if (!S.bathy) h += `<div class="hudwarn">${S.bathyLoading ? 'Downloading depth map…' : esc(S.bathyErr || 'Depth map not downloaded yet.')} ${S.bathyLoading ? '' : '<button class="btn alt" id="hudBathy">Download</button>'}</div>`;
     if (S.viewTrip) h += `<div class="hudwarn" style="background:#efe3ff">Showing trip ${IF.dateTimeLabel(S.viewTrip.start)} · ${(S.viewTrip.dist / 1852).toFixed(1)} nm <button class="btn alt" id="hudClose">Hide</button></div>`;
     el.innerHTML = h;
+    const hg = $('hudGps'); if (hg) hg.onclick = () => { S.follow = true; startGps(); };
     const hb = $('hudBathy'); if (hb) hb.onclick = () => loadBathy(true);
     const hc = $('hudClose'); if (hc) hc.onclick = () => { S.viewTrip = null; renderMap(); };
   }

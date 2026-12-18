@@ -257,3 +257,13 @@ label.toggle.big{align-items:center;gap:12px;border-bottom:1px solid #eef3f6;pad
 label.toggle.big input{width:28px;height:28px;flex:none}
 .mapleft{position:absolute;left:8px;bottom:22px;z-index:500;width:min(62vw,290px);display:flex;flex-direction:column;gap:8px}
 .leaflet-image-layer.smooth{image-rendering:auto}
+
+/* compact map: info folded into chips */
+.chip{display:inline-flex;align-items:center;gap:6px;border:0;background:#ffffffee;color:var(--ocean);font-weight:800;font-size:14px;padding:8px 12px;border-radius:20px;box-shadow:0 2px 8px #0003;min-height:40px}
+.chipmode{background:none!important;box-shadow:none!important;padding:0!important;width:auto!important}
+.mapleft{align-items:flex-start}
+.mapleft .plancard:not(.chipmode),.mapleft .oclegend:not(.chipmode){width:100%}
+.hidebtn{border:0;background:#eef3f6;color:var(--muted);width:32px;height:32px;border-radius:50%;font-size:15px;font-weight:900;margin-left:4px;flex:none}
+.oclegend .prow{display:flex;justify-content:space-between;align-items:center;gap:6px}
+.edgelbl{width:26px;height:26px;padding:0!important;border-radius:50%!important;display:flex;align-items:center;justify-content:center;font-size:13px!important}
+.troll{font-size:11px!important;padding:2px 7px!important}

@@ -650,14 +650,18 @@
       });
       pieces.forEach(ln => {
         L.polyline(ln, { color: '#ffffff', weight: 8, opacity: 0.75, dashArray: '1 12', lineCap: 'round', interactive: false }).addTo(oceanLayer);
-        L.polyline(ln, { color: '#c026d3', weight: 6, opacity: 1, dashArray: '1 12', lineCap: 'round', interactive: false }).addTo(oceanLayer);
+        L.polyline(ln, { color: '#16a34a', weight: 6, opacity: 1, dashArray: '1 12', lineCap: 'round', interactive: false }).addTo(oceanLayer);
       });
       const picks = [];
       o.cells.slice().sort((a, b) => b.score - a.score).forEach(c => {
         if (picks.length < 3 && c.score >= 0.7 && offshore(c.lat, c.lon) && picks.every(p => IF.distM(p.lat, p.lon, c.lat, c.lon) > 15000)) picks.push(c);
       });
+      // put each label on the nearest point of a green troll line
+      const snap = c => { let best = [c.lat, c.lon], bd = 8000; pieces.forEach(ln => ln.forEach(p => { const d = IF.distM(c.lat, c.lon, p[0], p[1]); if (d < bd) { bd = d; best = p; } })); return best; };
       picks.forEach((c, i) => {
-        L.marker([c.lat, c.lon], { icon: L.divIcon({ className: '', iconSize: [28, 28], iconAnchor: [14, 14], html: `<div class="edgelbl">${i + 1}</div>` }) })
+        const at = snap(c);
+        const html = i === 0 ? '<div class="trollpin">🎣 Troll edge</div>' : `<div class="edgelbl">${i + 1}</div>`;
+        L.marker(at, { icon: L.divIcon({ className: '', iconSize: i === 0 ? [104, 28] : [28, 28], iconAnchor: i === 0 ? [52, 14] : [14, 14], html }) })
           .on('click', () => toast(`Current edge ${i + 1}: ${c.spd.toFixed(1)} kn to the ${IF.compass(c.dir)}${c.sst != null ? ', water ' + c.sst.toFixed(1) + ' °C' : ''}`)).addTo(oceanLayer);
       });
     }
@@ -670,7 +674,7 @@
     if (!S.keyOpen) { lg.className = 'oclegend hidden'; return; }
     lg.className = 'oclegend';
     lg.innerHTML = `<div class="prow"><b>Ocean ${IF.dayLabel(IF.dayStart(o.hourT))} ${IF.hhmm(o.hourT)}</b><button class="hidebtn" id="kHide" aria-label="Hide">✕</button></div>
-      ${Ls.edges ? '<div><i class="lgsw" style="background:#d946ef"></i> Current edges: currents meeting or water temperature changing.</div><div><b style="color:#c026d3;letter-spacing:2px">• • • •</b> Edge line: troll along it, and look for bait and birds.</div>' : ''}
+      ${Ls.edges ? '<div><i class="lgsw" style="background:#d946ef"></i> Current edges: currents meeting or water temperature changing.</div><div><b style="color:#16a34a;letter-spacing:2px">• • • •</b> Green dotted line: troll along the current edge. "🎣 Troll edge" is the strongest one; look for bait and birds.</div>' : ''}
       ${trollOn() && OTA.isPro() ? '<div><i class="lgsw" style="background:#22e05a"></i> 🎣 Troll zone: the best stretch of the wahoo wall today.</div>' : ''}
       ${Ls.arrows ? '<div>➤ Current direction. A longer, darker arrow means a stronger current.</div>' : ''}
       ${Ls.sst && o.sstMin != null ? `<div><i class="lgsw" style="background:linear-gradient(90deg,#2563eb,#22c5c2,#ef4444)"></i> Water ${o.sstMin.toFixed(1)}–${o.sstMax.toFixed(1)} °C</div>` : ''}

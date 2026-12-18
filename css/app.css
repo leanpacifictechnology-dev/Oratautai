@@ -252,7 +252,7 @@ body.demo main{top:calc(var(--toph) + 24px + env(safe-area-inset-top))}
 .oclegend{background:#ffffffee;border-radius:12px;padding:7px 10px;font-size:12.5px;line-height:1.35;box-shadow:0 2px 8px #0003;max-width:300px}
 .oclegend div{margin-top:3px}
 .lgsw{display:inline-block;width:16px;height:10px;border-radius:3px;vertical-align:-1px;margin-right:3px}
-.edgelbl{background:#d946ef;color:#fff;font-weight:900;font-size:12px;padding:3px 8px;border-radius:10px;border:2px solid #fff;box-shadow:0 1px 4px #0006;text-align:center;white-space:nowrap}
+.edgelbl{background:#16a34a;color:#fff;font-weight:900;font-size:12px;padding:3px 8px;border-radius:10px;border:2px solid #fff;box-shadow:0 1px 4px #0006;text-align:center;white-space:nowrap}
 label.toggle.big{align-items:center;gap:12px;border-bottom:1px solid #eef3f6;padding:12px 0}
 label.toggle.big input{width:28px;height:28px;flex:none}
 .mapleft{position:absolute;left:8px;bottom:22px;z-index:500;width:min(62vw,290px);display:flex;flex-direction:column;gap:8px}

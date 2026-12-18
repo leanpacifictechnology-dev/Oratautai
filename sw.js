@@ -1,5 +1,5 @@
 /* Ora Tautai service worker: app works offline after first visit. */
-const VERSION = 'ot-v0.8.4';
+const VERSION = 'ot-v0.8.5';
 const SHELL = ['./', 'index.html', 'css/app.css', 'js/core.js', 'js/app.js', 'vendor/leaflet.js', 'vendor/leaflet.css',
   'vendor/suncalc.js', 'js/config.js', 'js/account.js', 'icons/logo-stacked.png', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/badge.png'];
 const TILES = 'if-tiles';

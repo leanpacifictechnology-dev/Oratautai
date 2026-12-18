@@ -612,20 +612,12 @@
       cx.putImageData(img, 0, 0);
       L.imageOverlay(cv.toDataURL(), [[top - spanLa, left], [top, left + spanLo]], { opacity: 1, interactive: false, className: 'smooth' }).addTo(oceanLayer);
     };
-    if (Ls.sst) overlay(c => {
-      if (c.sst == null || o.sstMin == null) return null;
-      const f = o.sstMax - o.sstMin < 0.05 ? 0.5 : (c.sst - o.sstMin) / (o.sstMax - o.sstMin);
-      const A = [37, 99, 235], B = [34, 197, 194], C = [239, 68, 68];
-      const [x, y, t] = f < 0.5 ? [A, B, f / 0.5] : [B, C, (f - 0.5) / 0.5];
-      return [0, 1, 2].map(i => Math.round(x[i] + (y[i] - x[i]) * t)).concat([120]);
-    });
-    if (Ls.edges) {
-      overlay(c => (c.score == null || c.score < 0.45) ? null : [217, 70, 239, Math.round(60 + 190 * Math.min(1, (c.score - 0.45) / 0.45))]);
-      // dotted line along the CENTRE of each edge: ridge cells (highest score across the edge), joined into lines
-      const sc = (i, j) => { if (i < 0 || j < 0 || i >= g.rows || j >= g.cols) return -1; const p = g.pts[i * g.cols + j]; const c = byKey.get(p.lat.toFixed(4) + ',' + p.lon.toFixed(4)); return c ? c.score : -1; };
+    // Lines along the CENTRE of a band of high values (ridge cells joined into smooth lines), clipped to open ocean
+    const ridgeLines = (val, thr) => {
+      const sc = (i, j) => { if (i < 0 || j < 0 || i >= g.rows || j >= g.cols) return -1; const p = g.pts[i * g.cols + j]; const c = byKey.get(p.lat.toFixed(4) + ',' + p.lon.toFixed(4)); const v = c ? val(c) : null; return v == null ? -1 : v; };
       const ridge = new Set();
       for (let i = 0; i < g.rows; i++) for (let j = 0; j < g.cols; j++) {
-        const v = sc(i, j); if (v < 0.45) continue;
+        const v = sc(i, j); if (v < thr) continue;
         if ((v >= sc(i, j - 1) && v >= sc(i, j + 1)) || (v >= sc(i - 1, j) && v >= sc(i + 1, j))) ridge.add(i * g.cols + j);
       }
       const nb = k => { const i = Math.floor(k / g.cols), j = k % g.cols, out = [];
@@ -648,6 +640,63 @@
         smooth(c.map(ll)).forEach(p => { if (offshore(p[0], p[1])) cur.push(p); else { if (cur.length > 1) pieces.push(cur); cur = []; } });
         if (cur.length > 1) pieces.push(cur);
       });
+      return pieces;
+    };
+    if (Ls.sst) overlay(c => {
+      if (c.sst == null || o.sstMin == null) return null;
+      const f = o.sstMax - o.sstMin < 0.05 ? 0.5 : (c.sst - o.sstMin) / (o.sstMax - o.sstMin);
+      const A = [37, 99, 235], B = [34, 197, 194], C = [239, 68, 68];
+      const [x, y, t] = f < 0.5 ? [A, B, f / 0.5] : [B, C, (f - 0.5) / 0.5];
+      return [0, 1, 2].map(i => Math.round(x[i] + (y[i] - x[i]) * t)).concat([120]);
+    });
+    if (Ls.sst && o.sstMin != null && o.sstMax - o.sstMin >= 0.1) {
+      // temperature lines (isotherms) with °C labels
+      const lats = [], lons = [];
+      for (let i = 0; i < g.rows; i++) lats.push(g.pts[i * g.cols].lat);
+      for (let j = 0; j < g.cols; j++) lons.push(g.pts[j].lon);
+      const span = o.sstMax - o.sstMin, step = span > 2.5 ? 0.5 : span > 1.2 ? 0.25 : span > 0.5 ? 0.2 : 0.1;
+      const levels = []; for (let v = Math.ceil(o.sstMin / step) * step; v < o.sstMax; v += step) levels.push(+v.toFixed(2));
+      const z = STg.map(v => v == null ? null : -Math.round(v * 1000));
+      const placedT = [];
+      IF.contours({ lats, lons, z }, levels.map(v => Math.round(v * 1000))).forEach(({ level, lines }) => {
+        lines.forEach(ln => {
+          const segs = []; let cur = [];
+          ln.forEach(p => { if (offshore(p[0], p[1])) cur.push(p); else { if (cur.length > 1) segs.push(cur); cur = []; } });
+          if (cur.length > 1) segs.push(cur);
+          segs.forEach(sg => {
+            L.polyline(sg, { color: '#ffffff', weight: 1, opacity: 0.65, interactive: false }).addTo(oceanLayer);
+            const m = sg[Math.floor(sg.length / 2)];
+            if (placedT.every(q => IF.distM(q[0], q[1], m[0], m[1]) > 12000)) {
+              placedT.push(m);
+              L.marker(m, { interactive: false, icon: L.divIcon({ className: '', iconSize: [50, 16], iconAnchor: [25, 8], html: `<div class="ctl">${(level / 1000).toFixed(step < 0.2 ? 2 : 1)}°</div>` }) }).addTo(oceanLayer);
+            }
+          });
+        });
+      });
+      // temperature breaks: where the water temperature changes fastest -> green dashed troll line
+      const tgs = o.cells.map(c => c.tg).filter(v => v > 0).sort((a, b) => a - b);
+      const nT = tgs.length ? tgs[Math.floor(tgs.length * 0.9)] || tgs[tgs.length - 1] : 0;
+      if (nT > 0) {
+        const brk = ridgeLines(c => Math.min(1, c.tg / nT), 0.5);
+        brk.forEach(ln => {
+          L.polyline(ln, { color: '#ffffff', weight: 8, opacity: 0.7, dashArray: '12 10', interactive: false }).addTo(oceanLayer);
+          L.polyline(ln, { color: '#16a34a', weight: 5, opacity: 1, dashArray: '12 10', interactive: false }).addTo(oceanLayer);
+        });
+        const top = o.cells.filter(c => offshore(c.lat, c.lon)).sort((a, b) => b.tg - a.tg)[0];
+        if (top && brk.length) {
+          let best = null, bd = 9000; brk.forEach(ln => ln.forEach(p => { const d = IF.distM(top.lat, top.lon, p[0], p[1]); if (d < bd) { bd = d; best = p; } }));
+          if (best) {
+            const lo = interp(STg, best[0] - 0.03, best[1]), hi = interp(STg, best[0] + 0.03, best[1]);
+            const txt = lo != null && hi != null ? `${Math.min(lo, hi).toFixed(1)}–${Math.max(lo, hi).toFixed(1)} °C` : '';
+            L.marker(best, { icon: L.divIcon({ className: '', iconSize: [116, 28], iconAnchor: [58, 14], html: '<div class="trollpin">🌡 Temp break</div>' }) })
+              .on('click', () => toast(`Temperature break${txt ? ': ' + txt : ''}. Bait and predators often hold along it, so troll the green dashed line.`, true)).addTo(oceanLayer);
+          }
+        }
+      }
+    }
+    if (Ls.edges) {
+      overlay(c => (c.score == null || c.score < 0.45) ? null : [217, 70, 239, Math.round(60 + 190 * Math.min(1, (c.score - 0.45) / 0.45))]);
+      const pieces = ridgeLines(c => c.score, 0.45);
       pieces.forEach(ln => {
         L.polyline(ln, { color: '#ffffff', weight: 8, opacity: 0.75, dashArray: '1 12', lineCap: 'round', interactive: false }).addTo(oceanLayer);
         L.polyline(ln, { color: '#16a34a', weight: 6, opacity: 1, dashArray: '1 12', lineCap: 'round', interactive: false }).addTo(oceanLayer);
@@ -678,6 +727,7 @@
       ${trollOn() && OTA.isPro() ? '<div><i class="lgsw" style="background:#22e05a"></i> 🎣 Troll zone: the best stretch of the wahoo wall today.</div>' : ''}
       ${Ls.arrows ? '<div>➤ Current direction. A longer, darker arrow means a stronger current.</div>' : ''}
       ${Ls.sst && o.sstMin != null ? `<div><i class="lgsw" style="background:linear-gradient(90deg,#2563eb,#22c5c2,#ef4444)"></i> Water ${o.sstMin.toFixed(1)}–${o.sstMax.toFixed(1)} °C</div>` : ''}
+      ${Ls.sst ? '<div>White lines = water temperature in °C. <b style="color:#16a34a">— — —</b> Green dashed line = temperature break: troll along it.</div>' : ''}
       <div class="muted">Model forecast on a ~9 km grid. Small rips off the reef won't show.${S.oceanErr ? ' ' + esc(S.oceanErr) : ''}</div>`;
     $('kHide').onclick = () => { S.keyOpen = false; drawOcean(); };
   }

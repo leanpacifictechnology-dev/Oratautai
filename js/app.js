@@ -388,7 +388,7 @@
   const SECTOR = 55; // degrees either side of the leeward bearing
   function renderBathy() {
     const b = S.bathy; if (!b) return;
-    const pl = OTA.isPro() ? plan() : null, lee = pl && pl.rec.lee != null ? pl.rec.lee : null, light = !pl || pl.rec.light;
+    const pl = OTA.isPro() && trollOn() ? plan() : null, lee = pl && pl.rec.lee != null ? pl.rec.lee : null, light = !pl || pl.rec.light;
     const r = R();
     const g = IF.bathyGeom(b), px = 1; // 1 px per cell; the map smooths it when zoomed
     const cv = document.createElement('canvas'); cv.width = g.cols * px; cv.height = g.rows * px;
@@ -439,6 +439,7 @@
   }
   // ------------------------------------------------- depth contour lines
   const depthOn = () => (S.settings.layers || {}).depth !== false;
+  const trollOn = () => (S.settings.layers || {}).troll !== false;
   const CONTOURS = [50, 100, 200, 300, 400, 500, 750, 1000, 1500, 2000, 3000];
   function drawContours() {
     if (!map) return;
@@ -596,6 +597,32 @@
     });
     if (Ls.edges) {
       overlay(c => c.score < 0.45 ? null : [217, 70, 239, Math.round(60 + 190 * Math.min(1, (c.score - 0.45) / 0.45))]);
+      // dotted line along the CENTRE of each edge: ridge cells (highest score across the edge), joined into lines
+      const sc = (i, j) => { if (i < 0 || j < 0 || i >= g.rows || j >= g.cols) return -1; const p = g.pts[i * g.cols + j]; const c = byKey.get(p.lat.toFixed(4) + ',' + p.lon.toFixed(4)); return c ? c.score : -1; };
+      const ridge = new Set();
+      for (let i = 0; i < g.rows; i++) for (let j = 0; j < g.cols; j++) {
+        const v = sc(i, j); if (v < 0.45) continue;
+        if ((v >= sc(i, j - 1) && v >= sc(i, j + 1)) || (v >= sc(i - 1, j) && v >= sc(i + 1, j))) ridge.add(i * g.cols + j);
+      }
+      const nb = k => { const i = Math.floor(k / g.cols), j = k % g.cols, out = [];
+        for (let di = -1; di <= 1; di++) for (let dj = -1; dj <= 1; dj++) { if (!di && !dj) continue; const ii = i + di, jj = j + dj; if (ii >= 0 && jj >= 0 && ii < g.rows && jj < g.cols && ridge.has(ii * g.cols + jj)) out.push(ii * g.cols + jj); }
+        return out; };
+      const seen = new Set(), chains = [];
+      const walk = start => { const ch = [start]; seen.add(start); let cur = start;
+        for (;;) { const nx = nb(cur).filter(k => !seen.has(k)); if (!nx.length) break;
+          // prefer the neighbour that keeps the line straight
+          const prev = ch.length > 1 ? ch[ch.length - 2] : null;
+          nx.sort((a, b) => (prev == null ? 0 : (Math.abs(2 * cur - prev - a) - Math.abs(2 * cur - prev - b))));
+          cur = nx[0]; seen.add(cur); ch.push(cur); }
+        return ch; };
+      [...ridge].sort((a, b) => nb(a).length - nb(b).length).forEach(k => { if (!seen.has(k)) { const c1 = walk(k); chains.push(c1); } });
+      const ll = k => { const p = g.pts[k]; return [p.lat, p.lon]; };
+      const smooth = pts => { for (let n = 0; n < 2 && pts.length > 2; n++) { const q = [pts[0]]; for (let a = 0; a < pts.length - 1; a++) { const A = pts[a], B = pts[a + 1]; q.push([A[0] * .75 + B[0] * .25, A[1] * .75 + B[1] * .25], [A[0] * .25 + B[0] * .75, A[1] * .25 + B[1] * .75]); } q.push(pts[pts.length - 1]); pts = q; } return pts; };
+      chains.filter(c => c.length >= 3).forEach(c => {
+        const ln = smooth(c.map(ll));
+        L.polyline(ln, { color: '#ffffff', weight: 8, opacity: 0.75, dashArray: '1 12', lineCap: 'round', interactive: false }).addTo(oceanLayer);
+        L.polyline(ln, { color: '#c026d3', weight: 6, opacity: 1, dashArray: '1 12', lineCap: 'round', interactive: false }).addTo(oceanLayer);
+      });
       const picks = [];
       o.cells.slice().sort((a, b) => b.score - a.score).forEach(c => {
         if (picks.length < 3 && c.score >= 0.7 && picks.every(p => IF.distM(p.lat, p.lon, c.lat, c.lon) > 15000)) picks.push(c);
@@ -614,7 +641,8 @@
     if (!S.keyOpen) { lg.className = 'oclegend hidden'; return; }
     lg.className = 'oclegend';
     lg.innerHTML = `<div class="prow"><b>Ocean ${IF.dayLabel(IF.dayStart(o.hourT))} ${IF.hhmm(o.hourT)}</b><button class="hidebtn" id="kHide" aria-label="Hide">✕</button></div>
-      ${Ls.edges ? '<div><i class="lgsw" style="background:#d946ef"></i> Current edges: currents meeting or water temperature changing. Check here for bait and birds.</div>' : ''}
+      ${Ls.edges ? '<div><i class="lgsw" style="background:#d946ef"></i> Current edges: currents meeting or water temperature changing.</div><div><b style="color:#c026d3;letter-spacing:2px">• • • •</b> Edge line: troll along it, and look for bait and birds.</div>' : ''}
+      ${trollOn() && OTA.isPro() ? '<div><i class="lgsw" style="background:#22e05a"></i> 🎣 Troll zone: the best stretch of the wahoo wall today.</div>' : ''}
       ${Ls.arrows ? '<div>➤ Current direction. A longer, darker arrow means a stronger current.</div>' : ''}
       ${Ls.sst && o.sstMin != null ? `<div><i class="lgsw" style="background:linear-gradient(90deg,#2563eb,#22c5c2,#ef4444)"></i> Water ${o.sstMin.toFixed(1)}–${o.sstMax.toFixed(1)} °C</div>` : ''}
       <div class="muted">Model forecast on a ~9 km grid. Small rips off the reef won't show.${S.oceanErr ? ' ' + esc(S.oceanErr) : ''}</div>`;
@@ -623,6 +651,7 @@
   function layersDialog() {
     const Ls = S.settings.layers || (S.settings.layers = { edges: false, arrows: false, sst: false, depth: true });
     openDlg(`<h2>Map layers</h2>
+      <label class="toggle big"><span><b>🎣 Troll zone</b><br><span class="muted small">The day's best stretch of the wahoo wall (sheltered side) in green, with a "Troll here" marker.</span></span><input type="checkbox" id="lyTroll" ${trollOn() ? 'checked' : ''}></label>
       <label class="toggle big"><span><b>Depth lines</b><br><span class="muted small">Contour lines with the depth in metres. Your wahoo wall (${S.settings.wahooMin} and ${S.settings.wahooMax} m) is orange.</span></span><input type="checkbox" id="lyDepth" ${depthOn() ? 'checked' : ''}></label>
       <p class="muted small">Ocean currents and water temperature from the forecast model, for the day and time shown on the map plan.</p>
       <label class="toggle big"><span><b>Current edges</b><br><span class="muted small">Where currents meet or the water temperature changes. Fish gather here.</span></span><input type="checkbox" id="lyEdges" ${Ls.edges ? 'checked' : ''}></label>
@@ -631,13 +660,18 @@
       <div class="dlgacts"><button type="button" class="btn alt" id="lyRefresh">Refresh data</button><button type="button" class="btn" id="lyOk">Done</button></div>`, () => {
       const apply = () => {
         const want = { edges: $('lyEdges').checked, arrows: $('lyArrows').checked, sst: $('lySst').checked, depth: $('lyDepth').checked };
+        want.troll = $('lyTroll').checked;
         if (want.depth !== depthOn()) { S.settings.layers = Object.assign({}, S.settings.layers, { depth: want.depth }); saveSettings(); drawContours(); }
+        if (want.troll !== trollOn()) {
+          if (want.troll && !OTA.isPro()) { closeDlg(); OTA.requirePro('The troll zone'); return; }
+          S.settings.layers = Object.assign({}, S.settings.layers, { troll: want.troll }); saveSettings(); planDayShown = null; renderMap();
+        }
         if ((want.edges || want.arrows || want.sst) && !OTA.isPro()) { closeDlg(); OTA.requirePro('Current edges'); return; }
         const was = layersOn();
-        S.settings.layers = want; saveSettings(); drawOcean();
+        S.settings.layers = Object.assign({}, S.settings.layers, want); saveSettings(); drawOcean();
         if (!was && layersOn() && map && map.getZoom() > 10) { S.follow = false; map.setView([R().clat, R().clon], 10); }
       };
-      ['lyEdges', 'lyArrows', 'lySst', 'lyDepth'].forEach(id => { $(id).onchange = apply; });
+      ['lyTroll', 'lyEdges', 'lyArrows', 'lySst', 'lyDepth'].forEach(id => { $(id).onchange = apply; });
       $('lyRefresh').onclick = () => { loadOcean(true); closeDlg(); };
       $('lyOk').onclick = closeDlg;
     });
@@ -651,7 +685,7 @@
     if (!pro()) {
       if (planDayShown !== 'free') { planDayShown = 'free'; renderBathy(); }
       $('btnPlan').innerHTML = '<span class="ic">🔒</span><span class="cp">Plan</span>';
-      $('btnTroll').classList.add('hidden'); S.trollPt = null;
+      S.trollPt = null;
       if (!S.planOpen) { card.className = 'plancard hidden'; return; }
       card.className = 'plancard';
       card.innerHTML = `<div class="prow"><b>🔒 Today's map plan</b><button class="hidebtn" id="pHide" aria-label="Hide">✕</button></div><div class="prow2 small">Green troll zone, ranked FADs and zone alerts come with Pro.</div>
@@ -677,7 +711,10 @@
     const tag = d.rel === 0 ? 'Today' : d.rel < 0 ? `${-d.rel} d ago` : d.rel === 1 ? 'Tomorrow' : `+${d.rel} d`;
     const top = rec.ranked.slice(0, 3).map((p, i) => `<b class="rank r${i + 1}">${i + 1}</b>${esc(p.m.name.replace(/ FAD$/i, ''))}`).join(' ');
     $('btnPlan').innerHTML = `<span class="ic"><span class="pdot" style="background:${IF.scoreColor(d.score)}">${d.score}</span></span><span class="cp">Plan</span>`;
-    $('btnTroll').classList.toggle('hidden', !S.trollPt && !rec.light);
+    if (trollOn() && S.trollPt) {
+      L.marker(S.trollPt, { icon: L.divIcon({ className: '', iconSize: [108, 28], iconAnchor: [54, 14], html: '<div class="trollpin">🎣 Troll here</div>' }) })
+        .on('click', () => toast((S.trollText || 'Troll the wall') + ` at ${S.settings.trollMin}–${S.settings.trollMax} kn, with a wire trace.`, true)).addTo(planLayer);
+    }
     if (!S.planOpen) { card.className = 'plancard hidden'; return; }
     card.className = 'plancard';
     card.innerHTML = `<div class="prow"><button id="pPrev" aria-label="Previous day">‹</button><b id="pTitle">${tag} · ${IF.dayLabel(d.date)}</b><button id="pNext" aria-label="Next day">›</button><button class="hidebtn" id="pHide" aria-label="Hide">✕</button></div>
@@ -1085,18 +1122,7 @@
   $('btnLayers').onclick = layersDialog;
   $('btnPlan').onclick = () => { S.planOpen = !S.planOpen; S.keyOpen = false; renderMap(); };
   $('btnKey').onclick = () => { S.keyOpen = !S.keyOpen; S.planOpen = false; renderMap(); };
-  let trollMark = null, trollTimer = null;
-  $('btnTroll').onclick = () => {
-    if (!map) return;
-    const pl = plan();
-    toast((S.trollText || 'Troll the wall') + ` at ${S.settings.trollMin}–${S.settings.trollMax} kn, with a wire trace.`, true);
-    if (!S.trollPt) return;
-    S.follow = false;
-    map.flyTo(S.trollPt, 12, { duration: 0.8 });
-    if (trollMark) map.removeLayer(trollMark);
-    trollMark = L.circleMarker(S.trollPt, { radius: 26, color: '#16a34a', weight: 4, fillColor: '#22e05a', fillOpacity: 0.25, className: 'pulse' }).addTo(map);
-    clearTimeout(trollTimer); trollTimer = setTimeout(() => { if (trollMark) { map.removeLayer(trollMark); trollMark = null; } }, 6000);
-  };
+
   $('refreshBtn').onclick = loadConditions;
   $('windyBtn').href = R().windy;
   $('regionName').textContent = R().name;

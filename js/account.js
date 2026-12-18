@@ -14,6 +14,7 @@ window.OTA = (function () {
   const enabled = !!(CFG.firebase && CFG.firebase.apiKey);
   const $ = id => document.getElementById(id);
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const payOn = () => !!(CFG.payments && CFG.payments.enabled);
   const money = v => (CFG.currency === 'NZD' ? 'NZ$' : '$') + (Number.isInteger(v) ? v : v.toFixed(2));
   const listeners = [];
   const A = { ready: !enabled, user: null, profile: null, ent: null, admin: false, confirm: null, verifier: null };
@@ -304,9 +305,13 @@ window.OTA = (function () {
         return `<div class="plan${p.popular ? ' pop' : ''}${cur ? ' cur' : ''}">${p.popular ? '<span class="tag">Most popular</span>' : ''}
           <h3>${esc(p.name)}</h3><div class="price">${price ? money(price) : 'Free'}<small>${price ? (period === 'monthly' ? ' / month' : ' / year') : ''}</small></div>
           <ul>${p.features.map(f => `<li>${esc(f)}</li>`).join('')}</ul>
-          ${p.id === 'free' ? '' : cur ? '<button class="btn alt" disabled>Current plan</button>' : `<button class="btn" data-buy="${p.id}">${A.user ? 'Choose ' + esc(p.name) : 'Start free trial'}</button>`}</div>`;
+          ${p.id === 'free' ? '' : cur ? '<button class="btn alt" disabled>Current plan</button>'
+            : !A.user ? `<button class="btn" data-buy="${p.id}">Start free trial</button>`
+            : payOn() ? `<button class="btn" data-buy="${p.id}">Choose ${esc(p.name)}</button>`
+            : '<button class="btn alt" disabled>Coming soon</button>'}</div>`;
       }).join('')}</div>
-      <p class="muted small center">Prices in NZD, including any taxes. Plans are paid in advance for the month or year and don't renew without your OK. Cancel anytime.</p></div>`, el => {
+      <p class="muted small center">${payOn() ? 'Prices in NZD, including any taxes. Plans are paid in advance for the month or year and don\'t renew without your OK. Cancel anytime.'
+        : 'Online payments are coming soon. New accounts get ' + CFG.trialDays + ' days of Pro free, and we\'ll let you know as soon as you can subscribe.'}</p></div>`, el => {
       el.querySelectorAll('.period button').forEach(b => b.onclick = () => showPaywall(feature, b.dataset.p));
       el.querySelectorAll('[data-buy]').forEach(b => b.onclick = () => {
         if (!A.user) { showPhone('signup'); return; }
@@ -366,7 +371,8 @@ window.OTA = (function () {
       <div><h2>${esc(p.name || 'Your account')}</h2><p class="muted">${esc(A.user.phoneNumber || '')}${p.email ? ' · ' + esc(p.email) : ''}</p></div></div>
       <div class="card"><h2>Your plan</h2><div class="planrow"><span class="badge ${pl}">${esc(name)}${onTrial() ? ' trial' : ''}</span>
       ${pl !== 'free' ? `<span>${onTrial() ? 'Trial ends' : 'Paid until'} ${new Date(tsMs(A.ent.until)).toLocaleDateString()} (${daysLeft()} days)</span>` : '<span class="muted">Today\'s conditions only</span>'}</div>
-      <button class="btn big" id="xUp">${pl === 'free' ? 'Upgrade to Pro' : onTrial() ? 'Keep Pro after the trial' : 'Renew or change plan'}</button></div>
+      <button class="btn big" id="xUp">${!payOn() ? 'See plans' : pl === 'free' ? 'Upgrade to Pro' : onTrial() ? 'Keep Pro after the trial' : 'Renew or change plan'}</button>
+      ${!payOn() ? '<p class="muted small">Online payments are coming soon.</p>' : ''}</div>
       <div class="card"><h2>Cloud backup</h2><p class="muted small">${isPro() ? 'Your FADs, marks and catches are backed up to your account and restored on a new phone.' : 'Pro backs up your FADs, marks and catches to your account.'}</p>
       ${isPro() ? '<button class="btn alt" id="xSync">Sync now</button>' : ''}</div>
       ${A.admin ? '<div class="card"><h2>Admin</h2><button class="btn" id="xAdmin">Open admin panel</button></div>' : ''}
@@ -440,7 +446,7 @@ window.OTA = (function () {
       const trials = rows.filter(u => E[u.uid] && tsMs(E[u.uid].until) > now && E[u.uid].trial).length;
       sheet(`<h2>Admin</h2>
         <div class="stats"><div><b>${rows.length}</b><span>users</span></div><div><b>${active}</b><span>paying</span></div><div><b>${trials}</b><span>on trial</span></div><div><b>${pend.length}</b><span>pending payments</span></div></div>
-        <h3>Pending bank transfers</h3>${pend.length ? pend.map(p => `<div class="mrow"><div><b>${esc(p.reference)}</b> · ${esc(p.planName)} ${esc(p.period)} · ${money(p.amount)}<br><span class="muted small">${esc(p.name || '')} ${esc(p.phone || '')}</span></div><button class="btn" data-pay="${p.id}">Mark paid</button></div>`).join('') : '<p class="muted">None</p>'}
+        ${!payOn() && !pend.length ? '' : '<h3>Pending bank transfers</h3>'}${(!payOn() && !pend.length) ? '' : pend.length ? pend.map(p => `<div class="mrow"><div><b>${esc(p.reference)}</b> · ${esc(p.planName)} ${esc(p.period)} · ${money(p.amount)}<br><span class="muted small">${esc(p.name || '')} ${esc(p.phone || '')}</span></div><button class="btn" data-pay="${p.id}">Mark paid</button></div>`).join('') : '<p class="muted">None</p>'}
         <h3>Users</h3><input type="text" id="adQ" placeholder="Search name, phone or email">
         <div id="adList"></div>`, el => {
         const draw = q => {

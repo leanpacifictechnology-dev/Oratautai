@@ -5,6 +5,10 @@ window.OT_CONFIG = {
   firebase: null,
   functionsRegion: 'australia-southeast1',
 
+  // Payments are OFF until the Bank of the Cook Islands online payment application is complete.
+  // Set enabled: true to show the buy buttons again (bank transfer, then BCI card payments).
+  payments: { enabled: false },
+
   currency: 'NZD',
   trialDays: 14,
   plans: [

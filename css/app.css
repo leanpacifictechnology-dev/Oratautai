@@ -228,3 +228,21 @@ input[type=email],input[type=tel]{width:100%;padding:10px 12px;border:1px solid 
 .demobar{white-space:nowrap;overflow:hidden;position:fixed;left:0;right:0;top:calc(var(--toph) + env(safe-area-inset-top));z-index:3500;background:#7c3aed;color:#fff;font-size:12.5px;text-align:center;padding:4px 8px}
 .demobar a{color:#fff;font-weight:800;margin-left:6px}
 body.demo main{top:calc(var(--toph) + 24px + env(safe-area-inset-top))}
+
+/* best fishing times (solunar) - large and simple */
+.sol h2.sol-h{font-size:21px;color:var(--ocean);margin-bottom:4px}
+.sol h3{font-size:17px;letter-spacing:.02em;margin:14px 0 6px;color:var(--ink)}
+.sol h3 small{font-size:13px;font-weight:600;color:var(--muted);letter-spacing:0}
+.sol-cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:0 24px}
+.sol-item{display:flex;gap:12px;align-items:flex-start;padding:10px 0;border-bottom:1px solid #eef3f6}
+.sol-item:last-child{border-bottom:0}
+.sol-item.done{opacity:.5}
+.dial{width:58px;height:58px;flex:none}
+.sol-lvl{font-weight:900;font-size:16px;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.fishes{display:inline-flex;gap:3px}.fsh{width:26px;height:14px}
+.sol-time{font-size:20px;font-weight:800;margin:2px 0;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.sol-name{font-size:16px}.sol-name span{color:var(--muted)}
+.sol-note{font-size:15px;color:#335;margin-top:4px;background:#e9f9ee;border-radius:10px;padding:6px 9px}
+.sol-now{background:#16a34a;color:#fff;font-size:13px;font-weight:900;padding:2px 9px;border-radius:12px}
+.sol-in{background:#e3f3fa;color:var(--sea);font-size:13px;font-weight:800;padding:2px 9px;border-radius:12px}
+.sol-past{color:var(--muted);font-size:13px;font-weight:700}

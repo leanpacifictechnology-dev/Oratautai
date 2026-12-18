@@ -220,6 +220,50 @@
     return s;
   }
 
+  // Big, simple "best fishing times" panel (solunar major/minor periods)
+  function solunarCard(d, n, isToday) {
+    const a = d.astro, M = 60000;
+    const items = [];
+    if (a.underfoot != null) items.push({ t: a.underfoot, major: true, name: 'Moon underfoot', sub: 'moon down, under the earth' });
+    if (a.overhead != null) items.push({ t: a.overhead, major: true, name: 'Moon overhead', sub: 'moon up, highest in the sky' });
+    if (a.moonrise != null) items.push({ t: a.moonrise, major: false, name: 'Moonrise', sub: 'moon coming up' });
+    if (a.moonset != null) items.push({ t: a.moonset, major: false, name: 'Moonset', sub: 'moon going down' });
+    const fishSvg = col => `<svg viewBox="0 0 26 14" class="fsh"><g transform="translate(26 0) scale(-1 1)"><path d="M1 7 Q9 -1 19 7 Q9 15 1 7 Z M18 7 L25 1 L25 13 Z" fill="${col}"/><circle cx="6" cy="6" r="1.3" fill="#fff"/></g></svg>`;
+    const dial = (st, en, col, done) => {
+      const R = 22, C = 28, ang = t => ((t - d.date) / IF.D) * 2 * Math.PI - Math.PI / 2;
+      const p = t => [C + R * Math.cos(ang(t)), C + R * Math.sin(ang(t))];
+      const [x1, y1] = p(st), [x2, y2] = p(en), large = (en - st) > IF.D / 2 ? 1 : 0;
+      return `<svg viewBox="0 0 56 56" class="dial${done ? ' done' : ''}"><circle cx="${C}" cy="${C}" r="${R}" fill="none" stroke="${col}33" stroke-width="7"/>
+        <path d="M${x1.toFixed(1)} ${y1.toFixed(1)} A${R} ${R} 0 ${large} 1 ${x2.toFixed(1)} ${y2.toFixed(1)}" fill="none" stroke="${col}" stroke-width="7" stroke-linecap="round"/>
+        <circle cx="${C}" cy="${C}" r="13" fill="${col}"/></svg>`;
+    };
+    const near = (st, en, t) => t != null && t >= st - 30 * M && t <= en + 30 * M;
+    const card = it => {
+      const half = it.major ? 60 : 30, st = it.t - half * M, en = it.t + half * M;
+      const sunrise = near(st, en, a.sunrise), sunset = near(st, en, a.sunset);
+      const boost = sunrise || sunset;
+      const fish = Math.min(3, (it.major ? 3 : 2) + (boost && !it.major ? 1 : 0));
+      const col = boost ? '#16a34a' : it.major ? '#f59e0b' : '#f59e0b';
+      const label = boost ? 'EXCELLENT' : it.major ? 'VERY HIGH ACTIVITY' : 'HIGH ACTIVITY';
+      let status = '';
+      const done = isToday && n > en;
+      if (isToday) {
+        if (n >= st && n <= en) status = '<span class="sol-now">ON NOW</span>';
+        else if (n < st) { const m = Math.round((st - n) / M); status = `<span class="sol-in">in ${m >= 60 ? Math.floor(m / 60) + ' h ' : ''}${m % 60} min</span>`; }
+        else status = '<span class="sol-past">finished</span>';
+      }
+      return `<div class="sol-item${done ? ' done' : ''}">${dial(st, en, col, done)}
+        <div class="sol-txt"><div class="sol-lvl" style="color:${col}">${label} <span class="fishes">${[0, 1, 2].map(i => fishSvg(i < fish ? col : '#c9d3da')).join('')}</span></div>
+        <div class="sol-time">${IF.hhmm(st)} to ${IF.hhmm(en)} ${status}</div>
+        <div class="sol-name"><b>${it.name}</b> <span>(${it.sub})</span></div>
+        ${boost ? `<div class="sol-note">This lines up with <b>${sunrise ? 'sunrise' : 'sunset'}</b>, when the fish are already feeding. An excellent time to have lines in the water.</div>` : ''}</div></div>`;
+    };
+    const maj = items.filter(i => i.major).sort((x, y) => x.t - y.t), min = items.filter(i => !i.major).sort((x, y) => x.t - y.t);
+    return `<div class="card sol"><h2 class="sol-h">Best fishing times ${isToday ? 'today' : IF.dayLabel(d.date)}</h2>
+      <div class="sol-cols"><div><h3>MAJOR PERIODS <small>2 hours, strongest</small></h3>${maj.map(card).join('') || '<p class="muted">None this day</p>'}</div>
+      <div><h3>MINOR PERIODS <small>1 hour</small></h3>${min.map(card).join('') || '<p class="muted">None this day</p>'}</div></div></div>`;
+  }
+
   function dayHtml(d) {
     const n = now(), a = d.astro, rec = IF.recommend(d, myMarks(), R(), S.settings);
     let note = '';
@@ -268,6 +312,7 @@
       ${d.bestStart != null ? `<p class="best">Best window ${IF.hhmm(d.bestStart)}–${IF.hhmm(d.bestEnd)}</p>` : ''}</div>
     </div>
     ${note ? `<p class="note">${note}</p>` : ''}
+    ${solunarCard(d, n, isToday)}
     <div class="card where"><h2>Where to go</h2><ul>
       ${rec.lines.map(l => `<li class="${l.warn ? 'warn' : ''}">${l.strong ? '<b>' + esc(l.t) + '</b>' : esc(l.t)}</li>`).join('')}
     </ul><a class="linkbtn" href="${R().windy}" target="_blank" rel="noopener">Confirm the wind on Windy →</a></div>

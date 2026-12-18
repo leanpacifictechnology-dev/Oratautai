@@ -106,7 +106,7 @@
     }
     S.loading = false; $('refreshBtn').textContent = '↻';
     renderCond();
-    if (S.view === 'map') renderHud();
+    if (map) renderMap();
   }
 
   function selDay() {
@@ -317,13 +317,24 @@
     S.bathyErr = 'Depth map could not be downloaded. You need internet the first time.';
     renderHud(); if (S.view === 'set') renderSettings();
   }
+  /** The plan for the day selected (same day as the Conditions tab). */
+  function plan() {
+    const d = selDay(); if (!d) return null;
+    return { d, rec: IF.recommend(d, myMarks(), R(), S.settings) };
+  }
+  const SECTOR = 55; // degrees either side of the leeward bearing
   function renderBathy() {
     const b = S.bathy; if (!b) return;
+    const pl = plan(), lee = pl && pl.rec.lee != null ? pl.rec.lee : null, light = !pl || pl.rec.light;
+    const r = R();
     const g = IF.bathyGeom(b), px = 1; // 1 px per cell; the map smooths it when zoomed
     const cv = document.createElement('canvas'); cv.width = g.cols * px; cv.height = g.rows * px;
     const cx = cv.getContext('2d'), band = IF.bandMask(b, S.settings.wahooMin, S.settings.wahooMax);
     for (let r = 0; r < g.rows; r++) for (let c = 0; c < g.cols; c++) {
-      const col = IF.depthColor(b.z[r * g.cols + c], band[r * g.cols + c]);
+      const i = r * g.cols + c;
+      let hot;
+      if (band[i] && lee != null) hot = light ? true : IF.angleDiff(IF.bearingFrom(R().clat, R().clon, b.lats[r], b.lons[c]), lee) <= SECTOR;
+      const col = IF.depthColor(b.z[i], band[i], hot);
       if (!col) continue;
       cx.fillStyle = col; cx.fillRect(c * px, r * px, px, px);
     }
@@ -334,13 +345,14 @@
   }
 
   // --------------------------------------------------------------------- map
+  let planLayer = null, planDayShown = null;
   let map = null, tiles = null, bathyLayer = null, markLayer = null, catchLayer = null, tripLine = null, viewLine = null, boat = null;
   const MCOL = { fad: '#d62828', mark: '#7b2cbf', hotspot: '#1b8e3e' };
   function initMap() {
     if (map) return;
     const r = R();
     map = L.map('map', { zoomControl: false, attributionControl: false, minZoom: 8, maxZoom: 17 }).setView([r.clat, r.clon], r.zoom);
-    L.control.zoom({ position: 'bottomleft' }).addTo(map);
+    planLayer = L.layerGroup().addTo(map);
     tiles = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 17 });
     if (S.settings.onlineMap) tiles.addTo(map);
     markLayer = L.layerGroup().addTo(map);
@@ -362,11 +374,13 @@
   function renderMap() {
     if (!map) return;
     markLayer.clearLayers();
+    const pl = plan();
+    const rank = new Map(); if (pl) pl.rec.ranked.forEach((p, i) => rank.set(p.m.id, i + 1));
     myMarks().forEach(m => {
       const col = MCOL[m.type] || '#333', inZ = S.zones.has(m.id);
       L.circle([m.lat, m.lon], { radius: m.radius, color: col, weight: 2, fillColor: col, fillOpacity: inZ ? 0.4 : 0.15 })
         .on('click', () => markDialog(m)).addTo(markLayer);
-      L.marker([m.lat, m.lon], { icon: L.divIcon({ className: '', iconSize: [140, 40], iconAnchor: [70, 10], html: `<div class="mk"><i style="background:${col}"></i><span>${esc(m.name)}</span></div>` }) })
+      L.marker([m.lat, m.lon], { icon: L.divIcon({ className: '', iconSize: [140, 40], iconAnchor: [70, 10], html: `<div class="mk">${rank.has(m.id) ? `<b class="rank r${rank.get(m.id)}">${rank.get(m.id)}</b>` : `<i style="background:${col}"></i>`}<span>${esc(m.name)}</span></div>` }) })
         .on('click', () => markDialog(m)).addTo(markLayer);
     });
     catchLayer.clearLayers();
@@ -381,6 +395,7 @@
     const tb = $('btnTrip');
     tb.textContent = S.trip ? '■ Stop trip' : '▶ Start trip';
     tb.classList.toggle('rec', !!S.trip);
+    drawPlan(pl);
     document.querySelector('#nav [data-v=map]').classList.toggle('rec', !!S.trip);
   }
   function updateBoat() {
@@ -393,6 +408,42 @@
     else { boat.setLatLng([p.lat, p.lon]); boat.setIcon(icon); }
     if (S.follow && S.view === 'map') map.panTo([p.lat, p.lon], { animate: false });
   }
+  function drawPlan(pl) {
+    if (!map) return;
+    planLayer.clearLayers();
+    const card = $('planCard');
+    if (!pl) { card.innerHTML = '<b>Loading conditions…</b>'; return; }
+    const { d, rec } = pl, h = rec.hour, r = R();
+    if (planDayShown !== d.date + '|' + rec.lee) { planDayShown = d.date + '|' + rec.lee; renderBathy(); }
+    // "Troll here" label on the leeward wall
+    if (S.bathy && rec.lee != null && !rec.light) {
+      const b = S.bathy, g = IF.bathyGeom(b), band = IF.bandMask(b, S.settings.wahooMin, S.settings.wahooMax);
+      let la = 0, lo = 0, n = 0;
+      for (let i = 0; i < g.rows; i++) for (let j = 0; j < g.cols; j++) {
+        if (!band[i * g.cols + j]) continue;
+        if (IF.angleDiff(IF.bearingFrom(r.clat, r.clon, b.lats[i], b.lons[j]), rec.lee) <= 12) { la += b.lats[i]; lo += b.lons[j]; n++; }
+      }
+      if (n) {
+        L.marker([la / n, lo / n], { interactive: false, icon: L.divIcon({ className: '', iconSize: [120, 34], iconAnchor: [60, 17], html: '<div class="troll">Troll here</div>' }) }).addTo(planLayer);
+      }
+    }
+    const arrow = (deg, cls) => deg == null ? '' : `<span class="parr ${cls}" style="transform:rotate(${deg}deg)">➤</span>`;
+    const tag = d.rel === 0 ? 'Today' : d.rel < 0 ? `${-d.rel} d ago` : d.rel === 1 ? 'Tomorrow' : `+${d.rel} d`;
+    const top = rec.ranked.slice(0, 3).map((p, i) => `<b class="rank r${i + 1}">${i + 1}</b>${esc(p.m.name.replace(/ FAD$/i, ''))}`).join(' ');
+    card.classList.toggle('mini', !!S.planMini);
+    card.innerHTML = `<div class="prow"><button id="pPrev" aria-label="Previous day">‹</button><b id="pTitle" title="Tap to show less / more">${tag} · ${IF.dayLabel(d.date)} ${S.planMini ? '▴' : '▾'}</b><button id="pNext" aria-label="Next day">›</button></div>
+      <div class="prow2"><span class="pdot" style="background:${IF.scoreColor(d.score)}">${d.score}</span> Best ${IF.hhmm(d.bestStart)}–${IF.hhmm(d.bestEnd)}</div>
+      ${h ? `<div class="prow2">Wind ${arrow(h.windDir != null ? IF.norm(h.windDir + 180) - 90 : null, 'w')} ${h.wind != null ? Math.round(h.wind) + ' kn ' + IF.compass(h.windDir) : '–'} · Current ${arrow(h.curDir != null ? h.curDir - 90 : null, 'c')} ${h.cur != null ? h.cur.toFixed(1) + ' kn' : '–'}</div>` : ''}
+      <div class="prow2"><i class="gsw"></i>${rec.light ? 'Light wind: troll any side of the wall' : `Troll the <b>${rec.side}</b> wall (green)`}</div>
+      ${top ? `<div class="prow2">FADs: ${top}</div>` : ''}`;
+    const days = S.cond ? S.cond.days : [];
+    const idx = days.indexOf(d);
+    $('pTitle').onclick = () => { S.planMini = !S.planMini; drawPlan(plan()); };
+    $('pPrev').disabled = idx <= 0; $('pNext').disabled = idx < 0 || idx >= days.length - 1;
+    $('pPrev').onclick = () => { if (idx > 0) { S.sel = days[idx - 1].date; renderMap(); } };
+    $('pNext').onclick = () => { if (idx < days.length - 1) { S.sel = days[idx + 1].date; renderMap(); } };
+  }
+
   function renderHud() {
     const el = $('hud'); if (!el) return;
     const p = S.gps.pos, s = S.settings;

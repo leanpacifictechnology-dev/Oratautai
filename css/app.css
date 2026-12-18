@@ -151,3 +151,19 @@ svg.tchart .st{font:800 14px system-ui,sans-serif;fill:#b07d00}
 .legend{display:flex;flex-wrap:wrap;gap:6px 14px;font-size:12px;color:var(--muted);margin-top:6px}
 .legend i.lg{display:inline-block;width:12px;height:12px;border-radius:3px;margin-right:4px;vertical-align:-2px}
 .lg.day{background:#cfe9f6}.lg.major{background:#ffd54a99}.lg.minor{background:#ffd54a55}
+
+/* today's plan on the map */
+.plancard{position:absolute;left:8px;bottom:22px;z-index:500;width:min(62vw,290px);background:#ffffffee;border-radius:14px;padding:8px 10px;box-shadow:0 2px 8px #0003;font-size:13.5px;line-height:1.35}
+.plancard .prow{display:flex;align-items:center;justify-content:space-between;gap:4px;font-size:14px}
+.plancard .prow button{border:0;background:#e3f3fa;color:var(--sea);font-weight:900;font-size:20px;width:36px;height:32px;border-radius:9px}
+.plancard .prow button:disabled{opacity:.3}
+.plancard .prow2{margin-top:4px;display:flex;align-items:center;gap:4px;flex-wrap:wrap}
+.pdot{display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;border-radius:50%;color:#fff;font-weight:800;font-size:11px}
+.parr{display:inline-block;font-size:14px;line-height:1}
+.parr.w{color:#0f6e99}.parr.c{color:#7b2cbf}
+.gsw{display:inline-block;width:14px;height:8px;background:#22e05a;border-radius:3px}
+.rank{display:inline-flex;align-items:center;justify-content:center;width:20px;height:20px;border-radius:50%;color:#fff;font-size:12px;font-weight:900;border:2px solid #fff;box-shadow:0 0 3px #000;margin:0 2px}
+.rank.r1{background:#16a34a}.rank.r2{background:#f59e0b}.rank.r3,.rank.r4,.rank.r5{background:#64748b}
+.troll{background:#16a34a;color:#fff;font-weight:900;font-size:13px;padding:4px 8px;border-radius:12px;border:2px solid #fff;box-shadow:0 1px 4px #0006;text-align:center;white-space:nowrap}
+.plancard.mini .prow2:nth-child(n+3){display:none}
+#pTitle{cursor:pointer;text-align:center}

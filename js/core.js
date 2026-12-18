@@ -262,7 +262,7 @@
   function recommend(day, marks, r, s) {
     let h = day.bestStart != null ? day.hours.find(x => x.t === day.bestStart) : null;
     if (!h) h = day.hours[Math.min(7, day.hours.length - 1)];
-    if (!h || h.windDir == null || h.wind == null) return { lines: ['No wind data for this day.'], ranked: [], side: null };
+    if (!h || h.windDir == null || h.wind == null) return { lines: [{ t: 'No wind data for this day.' }], ranked: [], side: null, lee: null, hour: h || null, light: true };
     const lee = norm(h.windDir + 180), side = compass8(lee), lines = [];
     const ranked = marks.filter(m => m.type === 'fad').map(m => {
       const b = bearingFrom(r.clat, r.clon, m.lat, m.lon);
@@ -275,7 +275,7 @@
     ranked.slice(0, 2).forEach((p, i) => lines.push({ t: `${i ? '2nd' : '1st'} pick: ${p.m.name} (${compass8(p.b)} side)`, strong: !i }));
     lines.push({ t: `Wahoo: troll ${s.trollMin}–${s.trollMax} kn along the ${s.wahooMin}–${s.wahooMax} m wall on the ${side} side, with a wire trace.` });
     lines.push({ t: 'Any FAD can fire regardless. Check birds and surface activity on arrival.' });
-    return { lines, ranked, side };
+    return { lines, ranked, side, lee, hour: h, light: h.wind < 8 };
   }
 
   // ----------------------------------------------------------- coordinates
@@ -341,10 +341,10 @@
     if (A == null || B == null || C == null || Dd == null) return null;
     return -((A * (1 - tc) + B * tc) * (1 - tr) + (C * (1 - tc) + Dd * tc) * tr);
   }
-  function depthColor(z, inBand) {
+  function depthColor(z, inBand, hot) {
     if (z == null) return null;
     if (z >= 0) return '#d9cba0';
-    if (inBand) return '#ff8c00';
+    if (inBand) return hot === true ? '#22e05a' : hot === false ? '#b98a5e' : '#ff8c00';
     const d = -z;
     if (d < 30) return '#a8e6e1';
     if (d < 150) return '#7cc6e0';
@@ -458,7 +458,7 @@
     dayAstro, moonPhaseName, tideRates, findTides, knotsFactor, forecastUrl, marineUrl, buildDays,
     scoreDay, scoreColor, scoreLabel, recommend, parseCoord, fmtLat, fmtLon, distM, bearingTo,
     parseBathy, bathyGeom, depthAt, depthColor, bandMask, csv,
-    tideRange, strengthLabel, activity, activityLabel, tideStatus, pressureNote, uvNote, moonInfo
+    bearingFrom, angleDiff, tideRange, strengthLabel, activity, activityLabel, tideStatus, pressureNote, uvNote, moonInfo
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = API;
   else root.IF = API;

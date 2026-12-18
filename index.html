@@ -10,7 +10,7 @@
 <link rel="icon" href="icons/icon-192.png">
 <link rel="apple-touch-icon" href="icons/icon-192.png">
 <link rel="stylesheet" href="vendor/leaflet.css">
-<link rel="stylesheet" href="css/app.css?v=0.6.1">
+<link rel="stylesheet" href="css/app.css?v=0.7.0">
 </head>
 <body>
 <header id="top">
@@ -34,8 +34,9 @@
   <section id="view-map" class="view">
     <div id="map"></div>
     <div id="hud" class="hud"></div>
-    <div id="planCard" class="plancard"></div>
+    <div class="mapleft"><div id="oceanLegend" class="oclegend hidden"></div><div id="planCard" class="plancard"></div></div>
     <div class="mapbtns">
+      <button class="fab small" id="btnLayers" title="Map layers: current edges, arrows, water temperature">≋</button>
       <button class="fab small" id="btnCenter" title="My position">◎</button>
       <button class="fab small" id="btnMark" title="Save this spot">＋⚑</button>
       <button class="fab small" id="btnCatchMap" title="Log a catch">🐟</button>
@@ -78,9 +79,9 @@
 
 <script src="vendor/leaflet.js"></script>
 <script src="vendor/suncalc.js"></script>
-<script src="js/config.js?v=0.6.1"></script>
-<script src="js/core.js?v=0.6.1"></script>
-<script src="js/account.js?v=0.6.1"></script>
-<script src="js/app.js?v=0.6.1"></script>
+<script src="js/config.js?v=0.7.0"></script>
+<script src="js/core.js?v=0.7.0"></script>
+<script src="js/account.js?v=0.7.0"></script>
+<script src="js/app.js?v=0.7.0"></script>
 </body>
 </html>

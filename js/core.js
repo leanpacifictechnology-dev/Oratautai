@@ -22,7 +22,8 @@
 
   const DEFAULT_SETTINGS = {
     regionId: 'rarotonga', wahooMin: 300, wahooMax: 400, defaultRadius: 500,
-    trollMin: 12, trollMax: 14, alerts: true, beep: true, onlineMap: true, omKey: ''
+    trollMin: 12, trollMax: 14, alerts: true, beep: true, onlineMap: true, omKey: '',
+    layers: { edges: false, arrows: false, sst: false }
   };
 
   const SPECIES = ['Wahoo', 'Yellowfin tuna', 'Skipjack tuna', 'Mahi mahi', 'Blue marlin',
@@ -440,6 +441,68 @@
     return { age: ph * SYN, phase: ph, next: out };
   }
 
+  // ---------------------------------------------------- ocean grid (current edges)
+  const OCEAN_STEP = 0.083; // ~9 km, the resolution of the ocean model
+  function oceanGrid(r) {
+    const pad = 0.35, pts = [];
+    const la0 = r.latMin - pad, la1 = r.latMax + pad, lo0 = r.lonMin - pad, lo1 = r.lonMax + pad;
+    const rows = Math.round((la1 - la0) / OCEAN_STEP) + 1, cols = Math.round((lo1 - lo0) / OCEAN_STEP) + 1;
+    for (let i = 0; i < rows; i++) for (let j = 0; j < cols; j++) pts.push({ i, j, lat: +(la1 - i * OCEAN_STEP).toFixed(4), lon: +(lo0 + j * OCEAN_STEP).toFixed(4) });
+    return { rows, cols, pts, step: OCEAN_STEP };
+  }
+  function oceanUrl(r, s, g) {
+    const key = (s.omKey || '').trim();
+    const host = key ? 'https://customer-marine-api.open-meteo.com' : 'https://marine-api.open-meteo.com';
+    const q = new URLSearchParams({
+      latitude: g.pts.map(p => p.lat).join(','), longitude: g.pts.map(p => p.lon).join(','),
+      hourly: 'ocean_current_velocity,ocean_current_direction,sea_surface_temperature',
+      timezone: r.tz, past_days: 1, forecast_days: 6, cell_selection: 'sea'
+    });
+    if (key) q.set('apikey', key);
+    return host + '/v1/marine?' + q;
+  }
+  /** Turns the multi-location response into a grid of hourly series. */
+  function parseOcean(g, json) {
+    const arr = Array.isArray(json) ? json : [json];
+    const units = (arr[0] && arr[0].hourly_units) || {};
+    const kf = knotsFactor(units.ocean_current_velocity);
+    const times = ((arr[0] && arr[0].hourly && arr[0].hourly.time) || []).map(parseLocal);
+    const cells = g.pts.map((p, k) => {
+      const o = arr[k]; if (!o || !o.hourly) return null;
+      // the model snaps land points to the nearest sea cell: drop points that moved far (on land / duplicates)
+      if (o.latitude != null && distM(p.lat, p.lon, o.latitude, o.longitude) > 7000) return null;
+      const h = o.hourly;
+      return { lat: p.lat, lon: p.lon, spd: (h.ocean_current_velocity || []).map(v => v == null ? null : v * kf), dir: h.ocean_current_direction || [], sst: h.sea_surface_temperature || [] };
+    });
+    return { g, times, cells, fetched: Date.now() };
+  }
+  /** Edge score per cell at one hour: temperature break + converging / shearing current. */
+  function oceanAt(oc, t) {
+    const { g, times, cells } = oc;
+    let k = times.findIndex(x => x >= t - 30 * 60000); if (k < 0) k = times.length - 1;
+    const R = Math.PI / 180, at = (i, j) => (i < 0 || j < 0 || i >= g.rows || j >= g.cols) ? null : cells[i * g.cols + j];
+    const val = (c, f) => { if (!c) return null; const sp = c.spd[k], d = c.dir[k]; if (f === 'sst') return c.sst[k]; if (sp == null || d == null) return null; return f === 'u' ? sp * Math.sin(d * R) : sp * Math.cos(d * R); };
+    const out = [];
+    const dy = g.step * 111;
+    for (let i = 0; i < g.rows; i++) for (let j = 0; j < g.cols; j++) {
+      const c = at(i, j); if (!c || c.spd[k] == null) continue;
+      const dx = g.step * 111 * Math.cos(c.lat * R);
+      const d = (f, di, dj, dist) => { const a = val(at(i + di, j + dj), f), b = val(at(i - di, j - dj), f); return (a == null || b == null) ? 0 : (a - b) / (2 * dist); };
+      // rows go north -> south, so d/dy uses (i-1) - (i+1)
+      const dudx = d('u', 0, 1, dx), dvdy = d('v', -1, 0, dy), dvdx = d('v', 0, 1, dx), dudy = d('u', -1, 0, dy);
+      const dTdx = d('sst', 0, 1, dx), dTdy = d('sst', -1, 0, dy);
+      out.push({ lat: c.lat, lon: c.lon, spd: c.spd[k], dir: c.dir[k], sst: c.sst[k],
+        conv: -(dudx + dvdy), shear: Math.abs(dvdx - dudy), tg: Math.hypot(dTdx, dTdy) });
+    }
+    const p90 = (arr) => { const v = arr.filter(x => x > 0).sort((a, b) => a - b); return v.length ? v[Math.floor(v.length * 0.9)] || v[v.length - 1] : 1; };
+    const nT = p90(out.map(o => o.tg)), nC = p90(out.map(o => o.conv)), nS = p90(out.map(o => o.shear));
+    const sst = out.map(o => o.sst).filter(v => v != null);
+    out.forEach(o => {
+      o.score = Math.min(1, 0.45 * Math.min(1.5, o.tg / nT) + 0.35 * Math.min(1.5, Math.max(0, o.conv) / nC) + 0.2 * Math.min(1.5, o.shear / nS)) ;
+    });
+    return { cells: out, hourT: times[k], sstMin: sst.length ? Math.min(...sst) : null, sstMax: sst.length ? Math.max(...sst) : null, step: g.step };
+  }
+
   // -------------------------------------------------------------- catches
   function csv(catches) {
     const esc = s => '"' + String(s == null ? '' : s).replace(/"/g, '""') + '"';
@@ -458,7 +521,7 @@
     dayAstro, moonPhaseName, tideRates, findTides, knotsFactor, forecastUrl, marineUrl, buildDays,
     scoreDay, scoreColor, scoreLabel, recommend, parseCoord, fmtLat, fmtLon, distM, bearingTo,
     parseBathy, bathyGeom, depthAt, depthColor, bandMask, csv,
-    bearingFrom, angleDiff, tideRange, strengthLabel, activity, activityLabel, tideStatus, pressureNote, uvNote, moonInfo
+    oceanGrid, oceanUrl, parseOcean, oceanAt, bearingFrom, angleDiff, tideRange, strengthLabel, activity, activityLabel, tideStatus, pressureNote, uvNote, moonInfo
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = API;
   else root.IF = API;

@@ -153,7 +153,7 @@ svg.tchart .st{font:800 14px system-ui,sans-serif;fill:#b07d00}
 .lg.day{background:#cfe9f6}.lg.major{background:#ffd54a99}.lg.minor{background:#ffd54a55}
 
 /* today's plan on the map */
-.plancard{position:absolute;left:8px;bottom:22px;z-index:500;width:min(62vw,290px);background:#ffffffee;border-radius:14px;padding:8px 10px;box-shadow:0 2px 8px #0003;font-size:13.5px;line-height:1.35}
+.plancard{width:100%;background:#ffffffee;border-radius:14px;padding:8px 10px;box-shadow:0 2px 8px #0003;font-size:13.5px;line-height:1.35}
 .plancard .prow{display:flex;align-items:center;justify-content:space-between;gap:4px;font-size:14px}
 .plancard .prow button{border:0;background:#e3f3fa;color:var(--sea);font-weight:900;font-size:20px;width:36px;height:32px;border-radius:9px}
 .plancard .prow button:disabled{opacity:.3}
@@ -246,3 +246,14 @@ body.demo main{top:calc(var(--toph) + 24px + env(safe-area-inset-top))}
 .sol-now{background:#16a34a;color:#fff;font-size:13px;font-weight:900;padding:2px 9px;border-radius:12px}
 .sol-in{background:#e3f3fa;color:var(--sea);font-size:13px;font-weight:800;padding:2px 9px;border-radius:12px}
 .sol-past{color:var(--muted);font-size:13px;font-weight:700}
+
+/* ocean layers */
+.fab.small.on{background:#d946ef;color:#fff}
+.oclegend{background:#ffffffee;border-radius:12px;padding:7px 10px;font-size:12.5px;line-height:1.35;box-shadow:0 2px 8px #0003;max-width:300px}
+.oclegend div{margin-top:3px}
+.lgsw{display:inline-block;width:16px;height:10px;border-radius:3px;vertical-align:-1px;margin-right:3px}
+.edgelbl{background:#d946ef;color:#fff;font-weight:900;font-size:12px;padding:3px 8px;border-radius:10px;border:2px solid #fff;box-shadow:0 1px 4px #0006;text-align:center;white-space:nowrap}
+label.toggle.big{align-items:center;gap:12px;border-bottom:1px solid #eef3f6;padding:12px 0}
+label.toggle.big input{width:28px;height:28px;flex:none}
+.mapleft{position:absolute;left:8px;bottom:22px;z-index:500;width:min(62vw,290px);display:flex;flex-direction:column;gap:8px}
+.leaflet-image-layer.smooth{image-rendering:auto}

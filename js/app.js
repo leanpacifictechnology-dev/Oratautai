@@ -408,13 +408,14 @@
   }
 
   // --------------------------------------------------------------------- map
-  let planLayer = null, planDayShown = null;
+  let planLayer = null, planDayShown = null, oceanLayer = null;
   let map = null, tiles = null, bathyLayer = null, markLayer = null, catchLayer = null, tripLine = null, viewLine = null, boat = null;
   const MCOL = { fad: '#d62828', mark: '#7b2cbf', hotspot: '#1b8e3e' };
   function initMap() {
     if (map) return;
     const r = R();
     map = L.map('map', { zoomControl: false, attributionControl: false, minZoom: 8, maxZoom: 17 }).setView([r.clat, r.clon], r.zoom);
+    oceanLayer = L.layerGroup().addTo(map);
     planLayer = L.layerGroup().addTo(map);
     tiles = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 17 });
     if (S.settings.onlineMap) tiles.addTo(map);
@@ -459,6 +460,7 @@
     tb.textContent = S.trip ? '■ Stop trip' : '▶ Start trip';
     tb.classList.toggle('rec', !!S.trip);
     drawPlan(pl);
+    drawOcean();
     document.querySelector('#nav [data-v=map]').classList.toggle('rec', !!S.trip);
   }
   function updateBoat() {
@@ -471,6 +473,117 @@
     else { boat.setLatLng([p.lat, p.lon]); boat.setIcon(icon); }
     if (S.follow && S.view === 'map') map.panTo([p.lat, p.lon], { animate: false });
   }
+  // ------------------------------------------------- current edges layer
+  const layersOn = () => { const L_ = S.settings.layers || {}; return L_.edges || L_.arrows || L_.sst; };
+  async function loadOcean(force) {
+    const key = 'if_ocean_' + R().id;
+    if (!force && S.ocean && Date.now() - S.ocean.fetched < 3 * IF.H) return;
+    if (!force && !S.ocean) {
+      const c = ls.get(key, null);
+      if (c && Date.now() - c.fetched < 3 * IF.H) { S.ocean = IF.parseOcean(c.g, c.raw); S.ocean.fetched = c.fetched; drawOcean(); return; }
+    }
+    if (S.oceanLoading) return;
+    S.oceanLoading = true; S.oceanErr = null; drawOcean();
+    const g = IF.oceanGrid(R());
+    try {
+      const res = await fetch(IF.oceanUrl(R(), S.settings, g));
+      if (!res.ok) throw new Error('status ' + res.status);
+      const raw = await res.json();
+      S.ocean = IF.parseOcean(g, raw);
+      if (!ls.set(key, { g, raw, fetched: S.ocean.fetched })) ls.del(key);
+    } catch (e) {
+      const c = ls.get(key, null);
+      if (c) { S.ocean = IF.parseOcean(c.g, c.raw); S.ocean.fetched = c.fetched; S.oceanErr = 'No connection: showing data from ' + new Date(c.fetched).toLocaleString(); }
+      else S.oceanErr = 'Could not load current data. You need internet the first time.';
+    }
+    S.oceanLoading = false; drawOcean();
+  }
+  function oceanHour() {
+    const d = selDay(); if (!d) return now();
+    const pl = plan();
+    if (d.rel === 0) return IF.dayStart(now()) === d.date ? Math.floor(now() / IF.H) * IF.H : d.date + 12 * IF.H;
+    return pl && pl.rec.hour ? pl.rec.hour.t : d.date + 12 * IF.H;
+  }
+  function drawOcean() {
+    if (!map) return;
+    oceanLayer.clearLayers();
+    const lg = $('oceanLegend'), Ls = S.settings.layers || {};
+    $('btnLayers').classList.toggle('on', !!layersOn());
+    if (!layersOn()) { lg.classList.add('hidden'); return; }
+    lg.classList.remove('hidden');
+    if (!S.ocean) { lg.innerHTML = S.oceanLoading ? 'Loading currents…' : esc(S.oceanErr || 'Loading currents…'); if (!S.oceanLoading) loadOcean(); return; }
+    const o = IF.oceanAt(S.ocean, oceanHour()), half = o.step / 2;
+    const sstCol = v => {
+      if (v == null || o.sstMin == null) return null;
+      const f = o.sstMax - o.sstMin < 0.05 ? 0.5 : (v - o.sstMin) / (o.sstMax - o.sstMin);
+      const stops = [[0, [37, 99, 235]], [0.5, [34, 197, 194]], [1, [239, 68, 68]]];
+      const a = f < 0.5 ? stops[0] : stops[1], b = f < 0.5 ? stops[1] : stops[2], tt = f < 0.5 ? f / 0.5 : (f - 0.5) / 0.5;
+      return `rgb(${a[1].map((x, i) => Math.round(x + (b[1][i] - x) * tt)).join(',')})`;
+    };
+    // smooth shaded overlays: one pixel per grid cell, the map blends them when it scales up
+    const g = S.ocean.g, byKey = new Map(o.cells.map(c => [c.lat.toFixed(4) + ',' + c.lon.toFixed(4), c]));
+    const overlay = (fn) => {
+      const cv = document.createElement('canvas'); cv.width = g.cols; cv.height = g.rows;
+      const cx = cv.getContext('2d'), img = cx.createImageData(g.cols, g.rows);
+      g.pts.forEach(p => {
+        const c = byKey.get(p.lat.toFixed(4) + ',' + p.lon.toFixed(4)); if (!c) return;
+        const rgba = fn(c); if (!rgba) return;
+        const k = (p.i * g.cols + p.j) * 4; img.data.set(rgba, k);
+      });
+      cx.putImageData(img, 0, 0);
+      const la0 = g.pts[g.pts.length - 1].lat, la1 = g.pts[0].lat, lo0 = g.pts[0].lon, lo1 = g.pts[g.cols - 1].lon;
+      L.imageOverlay(cv.toDataURL(), [[la0 - half, lo0 - half], [la1 + half, lo1 + half]], { opacity: 1, interactive: false, className: 'smooth' }).addTo(oceanLayer);
+    };
+    if (Ls.sst) overlay(c => {
+      if (c.sst == null || o.sstMin == null) return null;
+      const f = o.sstMax - o.sstMin < 0.05 ? 0.5 : (c.sst - o.sstMin) / (o.sstMax - o.sstMin);
+      const A = [37, 99, 235], B = [34, 197, 194], C = [239, 68, 68];
+      const [x, y, t] = f < 0.5 ? [A, B, f / 0.5] : [B, C, (f - 0.5) / 0.5];
+      return [0, 1, 2].map(i => Math.round(x[i] + (y[i] - x[i]) * t)).concat([120]);
+    });
+    if (Ls.edges) {
+      overlay(c => c.score < 0.45 ? null : [217, 70, 239, Math.round(60 + 190 * Math.min(1, (c.score - 0.45) / 0.45))]);
+      const picks = [];
+      o.cells.slice().sort((a, b) => b.score - a.score).forEach(c => {
+        if (picks.length < 3 && c.score >= 0.7 && picks.every(p => IF.distM(p.lat, p.lon, c.lat, c.lon) > 15000)) picks.push(c);
+      });
+      picks.forEach((c, i) => {
+        L.marker([c.lat, c.lon], { icon: L.divIcon({ className: '', iconSize: [96, 26], iconAnchor: [48, 13], html: `<div class="edgelbl">Edge ${i + 1}</div>` }) })
+          .on('click', () => toast(`Current edge ${i + 1}: ${c.spd.toFixed(1)} kn to the ${IF.compass(c.dir)}${c.sst != null ? ', water ' + c.sst.toFixed(1) + ' °C' : ''}`)).addTo(oceanLayer);
+      });
+    }
+    if (Ls.arrows) o.cells.forEach(c => {
+      if (c.spd == null || c.dir == null) return;
+      const len = Math.max(14, Math.min(38, 14 + c.spd * 30)), col = c.spd >= 0.8 ? '#7c2d12' : c.spd >= 0.4 ? '#9a3412' : '#475569';
+      L.marker([c.lat, c.lon], { interactive: false, icon: L.divIcon({ className: '', iconSize: [40, 40], iconAnchor: [20, 20],
+        html: `<svg viewBox="-20 -20 40 40" width="40" height="40" style="transform:rotate(${c.dir}deg)"><line x1="0" y1="${len / 2}" x2="0" y2="${-len / 2 + 5}" stroke="${col}" stroke-width="3"/><path d="M-5 ${-len / 2 + 7} L0 ${-len / 2} L5 ${-len / 2 + 7} Z" fill="${col}"/></svg>` }) }).addTo(oceanLayer);
+    });
+    lg.innerHTML = `<b>Ocean ${IF.dayLabel(IF.dayStart(o.hourT))} ${IF.hhmm(o.hourT)}</b>
+      ${Ls.edges ? '<div><i class="lgsw" style="background:#d946ef"></i> Current edges: currents meeting or water temperature changing. Check here for bait and birds.</div>' : ''}
+      ${Ls.arrows ? '<div>➤ Current direction. A longer, darker arrow means a stronger current.</div>' : ''}
+      ${Ls.sst && o.sstMin != null ? `<div><i class="lgsw" style="background:linear-gradient(90deg,#2563eb,#22c5c2,#ef4444)"></i> Water ${o.sstMin.toFixed(1)}–${o.sstMax.toFixed(1)} °C</div>` : ''}
+      <div class="muted">Model forecast on a ~9 km grid. Small rips off the reef won't show.${S.oceanErr ? ' ' + esc(S.oceanErr) : ''}</div>`;
+  }
+  function layersDialog() {
+    const Ls = S.settings.layers || (S.settings.layers = { edges: false, arrows: false, sst: false });
+    openDlg(`<h2>Map layers</h2><p class="muted small">Ocean currents and water temperature from the forecast model, for the day and time shown on the map plan.</p>
+      <label class="toggle big"><span><b>Current edges</b><br><span class="muted small">Where currents meet or the water temperature changes. Fish gather here.</span></span><input type="checkbox" id="lyEdges" ${Ls.edges ? 'checked' : ''}></label>
+      <label class="toggle big"><span><b>Current arrows</b><br><span class="muted small">Which way the water is flowing, and how fast.</span></span><input type="checkbox" id="lyArrows" ${Ls.arrows ? 'checked' : ''}></label>
+      <label class="toggle big"><span><b>Water temperature</b><br><span class="muted small">Blue is cooler water, red is warmer.</span></span><input type="checkbox" id="lySst" ${Ls.sst ? 'checked' : ''}></label>
+      <div class="dlgacts"><button type="button" class="btn alt" id="lyRefresh">Refresh data</button><button type="button" class="btn" id="lyOk">Done</button></div>`, () => {
+      const apply = () => {
+        const want = { edges: $('lyEdges').checked, arrows: $('lyArrows').checked, sst: $('lySst').checked };
+        if ((want.edges || want.arrows || want.sst) && !OTA.isPro()) { closeDlg(); OTA.requirePro('Current edges'); return; }
+        const was = layersOn();
+        S.settings.layers = want; saveSettings(); drawOcean();
+        if (!was && layersOn() && map && map.getZoom() > 10) { S.follow = false; map.setView([R().clat, R().clon], 10); }
+      };
+      ['lyEdges', 'lyArrows', 'lySst'].forEach(id => { $(id).onchange = apply; });
+      $('lyRefresh').onclick = () => { loadOcean(true); closeDlg(); };
+      $('lyOk').onclick = closeDlg;
+    });
+  }
+
   function drawPlan(pl) {
     if (!map) return;
     planLayer.clearLayers();
@@ -903,6 +1016,7 @@
     markDialog(null, S.gps.pos.lat, S.gps.pos.lon, 'hotspot');
   };
   $('btnCatchMap').onclick = catchDialog;
+  $('btnLayers').onclick = layersDialog;
   $('refreshBtn').onclick = loadConditions;
   $('windyBtn').href = R().windy;
   $('regionName').textContent = R().name;

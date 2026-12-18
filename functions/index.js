@@ -1,4 +1,4 @@
-/* Oro Tautai Cloud Functions: trials, checkout, payments, admin, account deletion. */
+/* Ora Tautai Cloud Functions: trials, checkout, payments, admin, account deletion. */
 const { onCall, onRequest, HttpsError } = require('firebase-functions/v2/https');
 const { onDocumentCreated } = require('firebase-functions/v2/firestore');
 const { setGlobalOptions } = require('firebase-functions/v2');
@@ -102,7 +102,7 @@ exports.createCheckout = onCall(async req => {
     await pay.set(rec);
     const notifyUrl = `https://australia-southeast1-${process.env.GCLOUD_PROJECT}.cloudfunctions.net/bciNotify`;
     const s = await bci.createSession(cfg, {
-      paymentId: pay.id, reference, amount, currency: CURRENCY, description: `Oro Tautai ${p.name} (${period})`,
+      paymentId: pay.id, reference, amount, currency: CURRENCY, description: `Ora Tautai ${p.name} (${period})`,
       email: rec.email, returnUrl: notifyUrl + '?return=' + encodeURIComponent(returnUrl || ''), notifyUrl
     });
     return { url: s.url };

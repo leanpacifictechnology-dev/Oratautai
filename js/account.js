@@ -1,4 +1,4 @@
-/* Oro Tautai - accounts, SMS sign-in, plans, paywall, cloud sync, admin.
+/* Ora Tautai - accounts, SMS sign-in, plans, paywall, cloud sync, admin.
  * Uses Firebase (Auth + Firestore + Cloud Functions). If OT_CONFIG.firebase is null,
  * accounts are off and every feature is unlocked (OTA.enabled === false).
  */
@@ -104,7 +104,7 @@ window.OTA = (function () {
   function showWelcome() {
     if (!enabled) return;
     sheet(`<div class="welcome">
-      <img src="icons/logo-stacked.png" alt="Oro Tautai" class="wlogo">
+      <img src="icons/logo-stacked.png" alt="Ora Tautai" class="wlogo">
       <ul class="wlist">
         <li><b>Know when:</b> fishing score, bite times, tides & moon</li>
         <li><b>Know where:</b> leeward FADs and the wahoo wall on your map</li>
@@ -195,7 +195,7 @@ window.OTA = (function () {
           if (!snap.exists && A.pendingReg) {
             await ref.set(Object.assign({ phone: u.phoneNumber, createdAt: firebase.firestore.FieldValue.serverTimestamp(), regionId: 'rarotonga' }, A.pendingReg));
             A.profile = (await ref.get()).data();
-            closeSheet(); toast('Welcome to Oro Tautai! Your ' + CFG.trialDays + '-day Pro trial has started.', true);
+            closeSheet(); toast('Welcome to Ora Tautai! Your ' + CFG.trialDays + '-day Pro trial has started.', true);
           } else if (!snap.exists) {
             showProfileForm();
           } else { A.profile = snap.data(); closeSheet(); toast('Logged in', true); }
@@ -253,7 +253,7 @@ window.OTA = (function () {
         await ref.set({ name, email, marketing: el.querySelector('#pNews').checked, phone: A.user.phoneNumber || null,
           createdAt: firebase.firestore.FieldValue.serverTimestamp(), regionId: 'rarotonga' });
         A.profile = (await ref.get()).data(); closeSheet(); emit(); syncNow();
-        toast('Welcome to Oro Tautai! Your ' + CFG.trialDays + '-day Pro trial has started.', true);
+        toast('Welcome to Ora Tautai! Your ' + CFG.trialDays + '-day Pro trial has started.', true);
       };
       btn.onclick = async () => {
         err.textContent = '';
@@ -282,7 +282,7 @@ window.OTA = (function () {
         } catch (e) {
           const c = e.code || '';
           err.textContent = c.includes('credential-already-in-use') || c.includes('provider-already-linked')
-            ? 'That number is already used by another Oro Tautai account. Log in with your number instead, or use a different number.'
+            ? 'That number is already used by another Ora Tautai account. Log in with your number instead, or use a different number.'
             : friendlyAuthError(e);
           btn.textContent = stage === 'phone' ? 'Text me a code' : stage === 'code' ? 'Verify and finish' : 'Save';
         }

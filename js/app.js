@@ -1,4 +1,4 @@
-/* Oro Tautai - web app UI. Plain JS, no build step. */
+/* Ora Tautai - web app UI. Plain JS, no build step. */
 {
   'use strict';
   const $ = id => document.getElementById(id);
@@ -1032,7 +1032,7 @@
     const s = S.settings, ms = myMarks();
     const b = S.bathy ? IF.bathyGeom(S.bathy) : null;
     $('settings').innerHTML = `
-    ${S.installEvt ? `<div class="card"><h2>Install the app</h2><p>Put Oro Tautai on your home screen so it opens full screen, like any other app.</p><button class="btn" id="sInstall">Install Oro Tautai</button></div>` : ''}
+    ${S.installEvt ? `<div class="card"><h2>Install the app</h2><p>Put Ora Tautai on your home screen so it opens full screen, like any other app.</p><button class="btn" id="sInstall">Install Ora Tautai</button></div>` : ''}
     <div class="card set"><div class="rowbtn"><h2>FADs &amp; marks (${ms.length})</h2><button class="btn" id="sAdd">+ Add by coordinates</button></div>
       <p class="muted small">Type the positions from your chartplotter, or long-press on the map.</p>
       ${ms.map(m => `<div class="mrow"><div><b>${esc(m.name)}</b><br>${{ fad: 'FAD', mark: 'Mark', hotspot: 'Hotspot' }[m.type]} · ${IF.fmtLat(m.lat)}, ${IF.fmtLon(m.lon)} · ${Math.round(m.radius)} m</div><button class="ghost" data-edit="${m.id}">Edit</button></div>`).join('') || '<p class="muted">No marks yet.</p>'}
@@ -1051,7 +1051,7 @@
       <div class="mrow"><div><b>Depth map</b><br>${S.bathyLoading ? 'Downloading…' : b ? `Saved on phone (${b.rows}×${b.cols} grid)` : esc(S.bathyErr || 'Not downloaded')}</div><button class="ghost" id="sBathy">Download again</button></div>
       <div class="mrow"><div><b>Backup</b><br>Marks, catches and settings</div><button class="ghost" id="sBackup">Copy backup</button></div>
       <label class="f">Open-Meteo API key (only needed once the app is sold)</label><input type="password" id="sKey" value="${esc(s.omKey)}" placeholder="Leave empty for personal / charter use" autocomplete="off"></div>
-    <div class="card center"><img src="icons/badge.png" alt="Oro Tautai" style="width:180px;height:180px"><p class="muted small">Oro Tautai 0.1 · Lean Fibertech<br>
+    <div class="card center"><img src="icons/badge.png" alt="Ora Tautai" style="width:180px;height:180px"><p class="muted small">Ora Tautai 0.1 · Lean Fibertech<br>
       Weather, swell, currents, sea temperature and tide model: Open-Meteo.com (CC BY 4.0) and its model providers.
       Depth: NOAA SRTM15+ via ERDDAP. Street map: © OpenStreetMap contributors.<br>
       <b>Depths and tides are approximate. Not for navigation.</b> Always use your chartplotter and check Windy before heading out.</p></div>`;

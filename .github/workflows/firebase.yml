@@ -1,4 +1,4 @@
-name: Deploy Oro Tautai backend (Firebase)
+name: Deploy Ora Tautai backend (Firebase)
 
 on:
   push:

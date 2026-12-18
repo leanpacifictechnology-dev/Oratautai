@@ -1,4 +1,4 @@
-# Oro Tautai: switching on accounts and subscriptions
+# Ora Tautai: switching on accounts and subscriptions
 
 Accounts stay **off** until Firebase is set up. Until then the app keeps working with everything unlocked.
 
@@ -12,7 +12,7 @@ Accounts stay **off** until Firebase is set up. Until then the app keeps working
    - **Authorized domains**: add `leanpacifictechnology-dev.github.io`
    - **SMS region policy**: choose **Allow** and pick Cook Islands, New Zealand, Australia (add others later). This blocks text-code fraud from other countries.
 5. Go to **Build → Firestore Database → Create database**. Set the location to **australia-southeast1 (Sydney)** and choose **Production mode**.
-6. Go to **Project settings (gear) → General → Your apps → Web (</>)**. Name it `Oro Tautai web` and copy the `firebaseConfig` block. Send it to Claude; it is safe to share.
+6. Go to **Project settings (gear) → General → Your apps → Web (</>)**. Name it `Ora Tautai web` and copy the `firebaseConfig` block. Send it to Claude; it is safe to share.
 
 ## 2. Let GitHub deploy the backend
 1. In Firebase, go to **Project settings → Service accounts → Generate new private key**. A JSON file downloads. **Don't send this to anyone.**

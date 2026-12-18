@@ -1,4 +1,4 @@
-/* Oro Tautai - business settings. Edit this file to change prices, bank details or Firebase. */
+/* Ora Tautai - business settings. Edit this file to change prices, bank details or Firebase. */
 window.OT_CONFIG = {
   // Paste the Firebase web config here (Firebase console → Project settings → Your apps → Web app).
   // While this is null the app runs with everything unlocked and no accounts (as before).

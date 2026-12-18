@@ -397,6 +397,7 @@
       const i = r * g.cols + c;
       let hot;
       if (band[i] && lee != null) hot = light ? true : IF.angleDiff(IF.bearingFrom(R().clat, R().clon, b.lats[r], b.lons[c]), lee) <= SECTOR;
+      if (S.settings.onlineMap && b.z[i] != null && b.z[i] >= 0) continue; // show the real island from the street map
       const col = IF.depthColor(b.z[i], band[i], hot);
       if (!col) continue;
       cx.fillStyle = col; cx.fillRect(c * px, r * px, px, px);
@@ -576,17 +577,35 @@
     };
     // smooth shaded overlays: one pixel per grid cell, the map blends them when it scales up
     const g = S.ocean.g, byKey = new Map(o.cells.map(c => [c.lat.toFixed(4) + ',' + c.lon.toFixed(4), c]));
-    const overlay = (fn) => {
-      const cv = document.createElement('canvas'); cv.width = g.cols; cv.height = g.rows;
-      const cx = cv.getContext('2d'), img = cx.createImageData(g.cols, g.rows);
-      g.pts.forEach(p => {
-        const c = byKey.get(p.lat.toFixed(4) + ',' + p.lon.toFixed(4)); if (!c) return;
-        const rgba = fn(c); if (!rgba) return;
-        const k = (p.i * g.cols + p.j) * 4; img.data.set(rgba, k);
+    // ocean values on grid indices, for smooth interpolation
+    const SCg = [], STg = [];
+    g.pts.forEach(p => { const c = byKey.get(p.lat.toFixed(4) + ',' + p.lon.toFixed(4)); SCg.push(c ? c.score : null); STg.push(c && c.sst != null ? c.sst : null); });
+    const top = g.pts[0].lat + half, left = g.pts[0].lon - half, spanLa = g.rows * g.step, spanLo = g.cols * g.step;
+    const interp = (arr, lat, lon) => {
+      const fi = (g.pts[0].lat - lat) / g.step, fj = (lon - g.pts[0].lon) / g.step;
+      const i0 = Math.floor(fi), j0 = Math.floor(fj), ti = fi - i0, tj = fj - j0;
+      let sum = 0, wsum = 0;
+      [[0, 0, (1 - ti) * (1 - tj)], [0, 1, (1 - ti) * tj], [1, 0, ti * (1 - tj)], [1, 1, ti * tj]].forEach(([a, b, w]) => {
+        const ii = i0 + a, jj = j0 + b; if (ii < 0 || jj < 0 || ii >= g.rows || jj >= g.cols) return;
+        const v = arr[ii * g.cols + jj]; if (v == null || w <= 0) return; sum += v * w; wsum += w;
       });
+      return wsum > 0.15 ? sum / wsum : null;
+    };
+    // open ocean only: from the reef edge outwards (deeper than REEF m); land and lagoon stay clear
+    const REEF = 30;
+    const offshore = (lat, lon) => { if (!S.bathy) return true; const d = IF.depthAt(S.bathy, lat, lon); return d == null || d >= REEF; };
+    const overlay = (fn) => {
+      const K = 10, W = g.cols * K, H = g.rows * K;
+      const cv = document.createElement('canvas'); cv.width = W; cv.height = H;
+      const cx = cv.getContext('2d'), img = cx.createImageData(W, H);
+      for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+        const lat = top - (y + 0.5) / H * spanLa, lon = left + (x + 0.5) / W * spanLo;
+        if (!offshore(lat, lon)) continue;
+        const rgba = fn({ score: interp(SCg, lat, lon), sst: interp(STg, lat, lon) }); if (!rgba) continue;
+        img.data.set(rgba, (y * W + x) * 4);
+      }
       cx.putImageData(img, 0, 0);
-      const la0 = g.pts[g.pts.length - 1].lat, la1 = g.pts[0].lat, lo0 = g.pts[0].lon, lo1 = g.pts[g.cols - 1].lon;
-      L.imageOverlay(cv.toDataURL(), [[la0 - half, lo0 - half], [la1 + half, lo1 + half]], { opacity: 1, interactive: false, className: 'smooth' }).addTo(oceanLayer);
+      L.imageOverlay(cv.toDataURL(), [[top - spanLa, left], [top, left + spanLo]], { opacity: 1, interactive: false, className: 'smooth' }).addTo(oceanLayer);
     };
     if (Ls.sst) overlay(c => {
       if (c.sst == null || o.sstMin == null) return null;
@@ -596,7 +615,7 @@
       return [0, 1, 2].map(i => Math.round(x[i] + (y[i] - x[i]) * t)).concat([120]);
     });
     if (Ls.edges) {
-      overlay(c => c.score < 0.45 ? null : [217, 70, 239, Math.round(60 + 190 * Math.min(1, (c.score - 0.45) / 0.45))]);
+      overlay(c => (c.score == null || c.score < 0.45) ? null : [217, 70, 239, Math.round(60 + 190 * Math.min(1, (c.score - 0.45) / 0.45))]);
       // dotted line along the CENTRE of each edge: ridge cells (highest score across the edge), joined into lines
       const sc = (i, j) => { if (i < 0 || j < 0 || i >= g.rows || j >= g.cols) return -1; const p = g.pts[i * g.cols + j]; const c = byKey.get(p.lat.toFixed(4) + ',' + p.lon.toFixed(4)); return c ? c.score : -1; };
       const ridge = new Set();
@@ -618,14 +637,19 @@
       [...ridge].sort((a, b) => nb(a).length - nb(b).length).forEach(k => { if (!seen.has(k)) { const c1 = walk(k); chains.push(c1); } });
       const ll = k => { const p = g.pts[k]; return [p.lat, p.lon]; };
       const smooth = pts => { for (let n = 0; n < 2 && pts.length > 2; n++) { const q = [pts[0]]; for (let a = 0; a < pts.length - 1; a++) { const A = pts[a], B = pts[a + 1]; q.push([A[0] * .75 + B[0] * .25, A[1] * .75 + B[1] * .25], [A[0] * .25 + B[0] * .75, A[1] * .25 + B[1] * .75]); } q.push(pts[pts.length - 1]); pts = q; } return pts; };
+      const pieces = [];
       chains.filter(c => c.length >= 3).forEach(c => {
-        const ln = smooth(c.map(ll));
+        let cur = [];
+        smooth(c.map(ll)).forEach(p => { if (offshore(p[0], p[1])) cur.push(p); else { if (cur.length > 1) pieces.push(cur); cur = []; } });
+        if (cur.length > 1) pieces.push(cur);
+      });
+      pieces.forEach(ln => {
         L.polyline(ln, { color: '#ffffff', weight: 8, opacity: 0.75, dashArray: '1 12', lineCap: 'round', interactive: false }).addTo(oceanLayer);
         L.polyline(ln, { color: '#c026d3', weight: 6, opacity: 1, dashArray: '1 12', lineCap: 'round', interactive: false }).addTo(oceanLayer);
       });
       const picks = [];
       o.cells.slice().sort((a, b) => b.score - a.score).forEach(c => {
-        if (picks.length < 3 && c.score >= 0.7 && picks.every(p => IF.distM(p.lat, p.lon, c.lat, c.lon) > 15000)) picks.push(c);
+        if (picks.length < 3 && c.score >= 0.7 && offshore(c.lat, c.lon) && picks.every(p => IF.distM(p.lat, p.lon, c.lat, c.lon) > 15000)) picks.push(c);
       });
       picks.forEach((c, i) => {
         L.marker([c.lat, c.lon], { icon: L.divIcon({ className: '', iconSize: [28, 28], iconAnchor: [14, 14], html: `<div class="edgelbl">${i + 1}</div>` }) })
@@ -633,7 +657,7 @@
       });
     }
     if (Ls.arrows) o.cells.forEach(c => {
-      if (c.spd == null || c.dir == null) return;
+      if (c.spd == null || c.dir == null || !offshore(c.lat, c.lon)) return;
       const len = Math.max(14, Math.min(38, 14 + c.spd * 30)), col = c.spd >= 0.8 ? '#7c2d12' : c.spd >= 0.4 ? '#9a3412' : '#475569';
       L.marker([c.lat, c.lon], { interactive: false, icon: L.divIcon({ className: '', iconSize: [40, 40], iconAnchor: [20, 20],
         html: `<svg viewBox="-20 -20 40 40" width="40" height="40" style="transform:rotate(${c.dir}deg)"><line x1="0" y1="${len / 2}" x2="0" y2="${-len / 2 + 5}" stroke="${col}" stroke-width="3"/><path d="M-5 ${-len / 2 + 7} L0 ${-len / 2} L5 ${-len / 2 + 7} Z" fill="${col}"/></svg>` }) }).addTo(oceanLayer);
@@ -1060,7 +1084,7 @@
     $('sAlerts').onchange = e => { s.alerts = e.target.checked; saveSettings(); };
     $('sBeep').onchange = e => { s.beep = e.target.checked; saveSettings(); unlockAudio(); };
     $('sOnline').onchange = e => {
-      s.onlineMap = e.target.checked; saveSettings();
+      s.onlineMap = e.target.checked; saveSettings(); renderBathy();
       if (map) { if (s.onlineMap) tiles.addTo(map); else map.removeLayer(tiles); drawBathyLayer(); }
     };
     $('sKey').onchange = e => { s.omKey = e.target.value.trim(); saveSettings(); loadConditions(); };

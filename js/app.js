@@ -928,7 +928,15 @@
     loadBathy(false);
     setInterval(() => { if (S.view === 'cond' && S.cond) renderCond(); }, 5 * 60000);
     if ('serviceWorker' in navigator && location.protocol === 'https:') {
-      navigator.serviceWorker.register('sw.js').catch(() => { /* ignore */ });
+      navigator.serviceWorker.register('sw.js').then(reg => {
+        // check for a new version each time the app is opened or brought back
+        document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') reg.update().catch(() => { }); });
+      }).catch(() => { /* ignore */ });
+      // when a new version takes over, reload once so the new screens appear
+      let reloaded = false;
+      navigator.serviceWorker.addEventListener('controllerchange', () => {
+        if (reloaded || S.trip) return; reloaded = true; location.reload();
+      });
     }
   }
   start();

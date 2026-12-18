@@ -5,6 +5,12 @@
 window.OTA = (function () {
   'use strict';
   const CFG = window.OT_CONFIG || {};
+  // Demo mode: ?demo=1 tries accounts with a simulated backend (no real texts or payments). ?demo=0 leaves it.
+  const qs = new URLSearchParams(location.search);
+  if (qs.get('demo') === '1') { try { sessionStorage.setItem('ot_demo', '1'); localStorage.setItem('__admin', '1'); } catch (e) { /* ignore */ } }
+  if (qs.get('demo') === '0') { try { sessionStorage.removeItem('ot_demo'); ['__fbstore', '__user', '__admin', 'ot_welcomed'].forEach(k => localStorage.removeItem(k)); } catch (e) { /* ignore */ } }
+  let demo = false; try { demo = sessionStorage.getItem('ot_demo') === '1'; } catch (e) { /* ignore */ }
+  if (demo) CFG.firebase = { apiKey: 'demo', projectId: 'demo' };
   const enabled = !!(CFG.firebase && CFG.firebase.apiKey);
   const $ = id => document.getElementById(id);
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -45,7 +51,15 @@ window.OTA = (function () {
   async function init() {
     if (!enabled) { emit(); return; }
     try {
-      for (const f of ['app', 'auth', 'firestore', 'functions']) await loadScript('vendor/firebase/firebase-' + f + '-compat.js');
+      if (demo) {
+        await loadScript('js/demo-firebase.js');
+        const bar = document.createElement('div'); bar.className = 'demobar';
+        bar.innerHTML = 'DEMO · test accounts · code <b>123456</b> <a href="?demo=0">Exit</a>';
+        document.body.appendChild(bar); document.body.classList.add('demo');
+        if (qs.get('demo')) history.replaceState(null, '', location.pathname);
+      } else {
+        for (const f of ['app', 'auth', 'firestore', 'functions']) await loadScript('vendor/firebase/firebase-' + f + '-compat.js');
+      }
       firebase.initializeApp(CFG.firebase);
       auth = firebase.auth(); db = firebase.firestore();
       fns = firebase.app().functions(CFG.functionsRegion || 'us-central1');

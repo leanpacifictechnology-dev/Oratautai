@@ -20,17 +20,19 @@ const env = k => (process.env[k] || '').trim();
 const list = k => env(k).split(',').map(s => s.trim().toLowerCase()).filter(Boolean);
 const bciCfg = () => ({ enabled: env('BCI_ENABLED'), merchantId: env('BCI_MERCHANT_ID'), apiKey: env('BCI_API_KEY'), gatewayUrl: env('BCI_GATEWAY_URL') });
 const DAY = 86400000;
-// Default admin accounts: any Google-verified email on these domains (override with the ADMIN_DOMAINS secret).
-const DEFAULT_ADMIN_DOMAINS = 'leanpacifictechnology.com';
+// Default admin account (Google sign-in). More can be added with the ADMIN_EMAILS secret.
+const DEFAULT_ADMIN_EMAILS = ['leanpacifictechnology@gmail.com'];
+// Public email providers can never be admin domains.
+const PUBLIC_DOMAINS = ['gmail.com', 'googlemail.com', 'outlook.com', 'hotmail.com', 'yahoo.com', 'icloud.com', 'live.com'];
 
-/** Admin if: phone in ADMIN_PHONES, or a Google-verified email in ADMIN_EMAILS / on an admin domain. */
+/** Admin if: phone in ADMIN_PHONES, or a Google-verified email that is the default admin, in ADMIN_EMAILS, or on a company ADMIN_DOMAINS domain. */
 function isAdminUser(u) {
   const phone = (u.phoneNumber || '').toLowerCase();
   if (phone && list('ADMIN_PHONES').includes(phone)) return true;
   const email = (u.email || '').toLowerCase();
   if (!email || !u.emailVerified) return false;
-  const domains = (env('ADMIN_DOMAINS') || DEFAULT_ADMIN_DOMAINS).split(',').map(s => s.trim().toLowerCase()).filter(Boolean);
-  return list('ADMIN_EMAILS').includes(email) || domains.includes(email.split('@')[1]);
+  const domains = list('ADMIN_DOMAINS').filter(d => !PUBLIC_DOMAINS.includes(d));
+  return DEFAULT_ADMIN_EMAILS.includes(email) || list('ADMIN_EMAILS').includes(email) || domains.includes(email.split('@')[1]);
 }
 async function applyAdmin(uid) {
   const u = await admin.auth().getUser(uid);

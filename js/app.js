@@ -565,9 +565,11 @@
     if (!map) return;
     oceanLayer.clearLayers();
     const lg = $('oceanLegend'), Ls = S.settings.layers || {};
+    // Troll on = also show the offshore troll lines (current edges, temperature breaks)
+    const TL = trollOn() && OTA.isPro();
     $('btnLayers').classList.toggle('on', !!layersOn());
-    $('btnKey').classList.toggle('hidden', !layersOn());
-    if (!layersOn()) { lg.classList.add('hidden'); return; }
+    $('btnKey').classList.toggle('hidden', !layersOn() && !TL);
+    if (!layersOn() && !TL) { lg.classList.add('hidden'); return; }
     lg.classList.remove('hidden');
     if (!S.ocean) { lg.className = 'oclegend'; lg.innerHTML = `${S.oceanLoading ? 'Loading currents…' : esc(S.oceanErr || 'Loading currents…')}`; if (!S.oceanLoading) loadOcean(); return; }
     const o = IF.oceanAt(S.ocean, oceanHour()), half = o.step / 2;
@@ -650,8 +652,9 @@
       return [0, 1, 2].map(i => Math.round(x[i] + (y[i] - x[i]) * t)).concat([120]);
     });
     S.tempBreak = false;
-    if (Ls.sst && o.sstMin != null && o.sstMax - o.sstMin >= 0.1) {
+    if ((Ls.sst || TL) && o.sstMin != null && o.sstMax - o.sstMin >= 0.1) {
       // temperature lines (isotherms) with °C labels
+      if (Ls.sst) {
       const lats = [], lons = [];
       for (let i = 0; i < g.rows; i++) lats.push(g.pts[i * g.cols].lat);
       for (let j = 0; j < g.cols; j++) lons.push(g.pts[j].lon);
@@ -674,6 +677,7 @@
           });
         });
       });
+      }
       // temperature breaks: where the water temperature changes fastest -> green dashed troll line
       const tgs = o.cells.map(c => c.tg).filter(v => v > 0).sort((a, b) => a - b);
       // only a real break counts: at least about 0.2 °C change per 10 km
@@ -698,8 +702,8 @@
         }
       }
     }
-    if (Ls.edges) {
-      overlay(c => (c.score == null || c.score < 0.45) ? null : [217, 70, 239, Math.round(60 + 190 * Math.min(1, (c.score - 0.45) / 0.45))]);
+    if (Ls.edges || TL) {
+      if (Ls.edges) overlay(c => (c.score == null || c.score < 0.45) ? null : [217, 70, 239, Math.round(60 + 190 * Math.min(1, (c.score - 0.45) / 0.45))]);
       const pieces = ridgeLines(c => c.score, 0.45);
       pieces.forEach(ln => {
         L.polyline(ln, { color: '#ffffff', weight: 8, opacity: 0.75, dashArray: '1 12', lineCap: 'round', interactive: false }).addTo(oceanLayer);
@@ -727,18 +731,19 @@
     if (!S.keyOpen) { lg.className = 'oclegend hidden'; return; }
     lg.className = 'oclegend';
     lg.innerHTML = `<div class="prow"><b>Ocean ${IF.dayLabel(IF.dayStart(o.hourT))} ${IF.hhmm(o.hourT)}</b><button class="hidebtn" id="kHide" aria-label="Hide">✕</button></div>
-      ${Ls.edges ? '<div><i class="lgsw" style="background:#d946ef"></i> Current edges: currents meeting or water temperature changing.</div><div><b style="color:#16a34a;letter-spacing:2px">• • • •</b> Green dotted line: troll along the current edge. "🎣 Troll edge" is the strongest one; look for bait and birds.</div>' : ''}
+      ${Ls.edges ? '<div><i class="lgsw" style="background:#d946ef"></i> Current edges: currents meeting or water temperature changing.</div>' : ''}${Ls.edges || TL ? '<div><b style="color:#16a34a;letter-spacing:2px">• • • •</b> Green dotted line: troll along the current edge. "🎣 Troll edge" is the strongest one; look for bait and birds.</div>' : ''}
       ${trollOn() && OTA.isPro() ? '<div><i class="lgsw" style="background:#22e05a"></i> 🎣 Troll zone: the best stretch of the wahoo wall today.</div>' : ''}
       ${Ls.arrows ? '<div>➤ Current direction. A longer, darker arrow means a stronger current.</div>' : ''}
       ${Ls.sst && o.sstMin != null ? `<div><i class="lgsw" style="background:linear-gradient(90deg,#2563eb,#22c5c2,#ef4444)"></i> Water ${o.sstMin.toFixed(1)}–${o.sstMax.toFixed(1)} °C</div>` : ''}
-      ${Ls.sst ? `<div>White lines = water temperature in °C. <b style="color:#16a34a">— — —</b> Green dashed line = temperature break: troll along it.</div>${S.tempBreak ? '' : '<div><b>No temperature break today</b>: the water is even across the area.</div>'}` : ''}
+      ${Ls.sst ? '<div>White lines = water temperature in °C.</div>' : ''}
+      ${Ls.sst || TL ? `<div><b style="color:#16a34a">— — —</b> Green dashed line = temperature break: troll along it.</div>${S.tempBreak ? '' : '<div><b>No temperature break today</b>: the water is even across the area.</div>'}` : ''}
       <div class="muted">Model forecast on a ~9 km grid. Small rips off the reef won't show.${S.oceanErr ? ' ' + esc(S.oceanErr) : ''}</div>`;
     $('kHide').onclick = () => { S.keyOpen = false; drawOcean(); };
   }
   function layersDialog() {
     const Ls = S.settings.layers || (S.settings.layers = { edges: false, arrows: false, sst: false, depth: true });
     openDlg(`<h2>Map layers</h2>
-      <label class="toggle big"><span><b>🎣 Troll zone</b><br><span class="muted small">The day's best stretch of the wahoo wall (sheltered side) in green, with a "Troll here" marker.</span></span><input type="checkbox" id="lyTroll" ${trollOn() ? 'checked' : ''}></label>
+      <label class="toggle big"><span><b>🎣 Troll zone</b><br><span class="muted small">The day's best stretch of the wahoo wall (sheltered side) in green, with a "Troll here" marker, plus green troll lines offshore along current edges and temperature breaks.</span></span><input type="checkbox" id="lyTroll" ${trollOn() ? 'checked' : ''}></label>
       <label class="toggle big"><span><b>Depth lines</b><br><span class="muted small">Contour lines with the depth in metres. Your wahoo wall (${S.settings.wahooMin} and ${S.settings.wahooMax} m) is orange.</span></span><input type="checkbox" id="lyDepth" ${depthOn() ? 'checked' : ''}></label>
       <p class="muted small">Ocean currents and water temperature from the forecast model, for the day and time shown on the map plan.</p>
       <label class="toggle big"><span><b>Current edges</b><br><span class="muted small">Where currents meet or the water temperature changes. Fish gather here.</span></span><input type="checkbox" id="lyEdges" ${Ls.edges ? 'checked' : ''}></label>

@@ -4,10 +4,25 @@
   const $ = id => document.getElementById(id);
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
+  // ------------------------------------------------------------ simulation
+  // ?sim=1 = pretend boat (fake GPS) for practice on land; its trips, strikes and catches are kept apart and wiped on exit
+  const qsim = new URLSearchParams(location.search).get('sim');
+  try {
+    if (qsim === '1') sessionStorage.setItem('ot_sim', '1');
+    if (qsim === '0') {
+      sessionStorage.removeItem('ot_sim');
+      Object.keys(localStorage).filter(k => k.startsWith('sim_')).forEach(k => localStorage.removeItem(k));
+    }
+  } catch (e) { /* ignore */ }
+  let SIM = false; try { SIM = sessionStorage.getItem('ot_sim') === '1'; } catch (e) { /* ignore */ }
+  if (qsim != null) history.replaceState(null, '', location.pathname);
+  const SIMKEYS = ['if_trips', 'if_catches', 'if_strikes'];
+  const sk = k => SIM && SIMKEYS.includes(k) ? 'sim_' + k : k;
+
   // --------------------------------------------------------------- storage
   const ls = {
-    get(k, d) { try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } },
-    set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); return true; } catch (e) { return false; } },
+    get(k, d) { try { const v = localStorage.getItem(sk(k)); return v == null ? d : JSON.parse(v); } catch (e) { return d; } },
+    set(k, v) { try { localStorage.setItem(sk(k), JSON.stringify(v)); return true; } catch (e) { return false; } },
     del(k) { try { localStorage.removeItem(k); } catch (e) { /* ignore */ } }
   };
   // IndexedDB for trip tracks (can be large)
@@ -23,9 +38,9 @@
       t.oncomplete = () => res(q && q.result); t.onerror = () => rej(t.error);
     }));
     return {
-      get: k => tx('readonly', s => s.get(k)).catch(() => null),
-      set: (k, v) => tx('readwrite', s => s.put(v, k)).catch(() => null),
-      del: k => tx('readwrite', s => s.delete(k)).catch(() => null)
+      get: k => tx('readonly', s => s.get((SIM ? 'sim_' : '') + k)).catch(() => null),
+      set: (k, v) => tx('readwrite', s => s.put(v, (SIM ? 'sim_' : '') + k)).catch(() => null),
+      del: k => tx('readwrite', s => s.delete((SIM ? 'sim_' : '') + k)).catch(() => null)
     };
   })();
 
@@ -513,7 +528,8 @@
     });
     // strikes: this trip, the trip being viewed, and the last 30 days
     const since = now() - 30 * 24 * IF.H;
-    S.strikes.filter(k => k.regionId === R().id && (k.t >= since || (S.trip && k.tripId === S.trip.id) || (S.viewTrip && k.tripId === S.viewTrip.id))).forEach(k => {
+    const pastOn = !!(S.settings.layers || {}).strikes;
+    S.strikes.filter(k => k.regionId === R().id && ((pastOn && k.t >= since) || (S.trip && k.tripId === S.trip.id) || (S.viewTrip && k.tripId === S.viewTrip.id))).forEach(k => {
       const cur = S.trip && k.tripId === S.trip.id;
       L.marker([k.lat, k.lon], { icon: L.divIcon({ className: '', iconSize: [30, 30], iconAnchor: [15, 15], html: `<div class="strikemk${cur ? ' cur' : ''}">⚡</div>` }) })
         .on('click', () => strikeDialog(k)).addTo(catchLayer);
@@ -754,6 +770,7 @@
     const Ls = S.settings.layers || (S.settings.layers = { edges: false, arrows: false, sst: false, depth: true });
     openDlg(`<h2>Map layers</h2>
       <label class="toggle big"><span><b>🎣 Troll zone</b><br><span class="muted small">The day's best stretch of the wahoo wall (sheltered side) in green, with a "Troll here" marker, plus green troll lines offshore along current edges and temperature breaks.</span></span><input type="checkbox" id="lyTroll" ${trollOn() ? 'checked' : ''}></label>
+      <label class="toggle big"><span><b>⚡ Past strikes</b><br><span class="muted small">Strikes from the last 30 days, to show where the bites cluster. This trip's strikes always show.</span></span><input type="checkbox" id="lyStrikes" ${(S.settings.layers || {}).strikes ? 'checked' : ''}></label>
       <label class="toggle big"><span><b>Depth lines</b><br><span class="muted small">Contour lines with the depth in metres. Your wahoo wall (${S.settings.wahooMin} and ${S.settings.wahooMax} m) is orange.</span></span><input type="checkbox" id="lyDepth" ${depthOn() ? 'checked' : ''}></label>
       <p class="muted small">Ocean currents and water temperature from the forecast model, for the day and time shown on the map plan.</p>
       <label class="toggle big"><span><b>Current edges</b><br><span class="muted small">Where currents meet or the water temperature changes. Fish gather here.</span></span><input type="checkbox" id="lyEdges" ${Ls.edges ? 'checked' : ''}></label>
@@ -761,8 +778,9 @@
       <label class="toggle big"><span><b>Water temperature</b><br><span class="muted small">Blue is cooler water, red is warmer.</span></span><input type="checkbox" id="lySst" ${Ls.sst ? 'checked' : ''}></label>
       <div class="dlgacts"><button type="button" class="btn alt" id="lyRefresh">Refresh data</button><button type="button" class="btn" id="lyOk">Done</button></div>`, () => {
       const apply = () => {
-        const want = { edges: $('lyEdges').checked, arrows: $('lyArrows').checked, sst: $('lySst').checked, depth: $('lyDepth').checked };
+        const want = { edges: $('lyEdges').checked, arrows: $('lyArrows').checked, sst: $('lySst').checked, depth: $('lyDepth').checked, strikes: $('lyStrikes').checked };
         want.troll = $('lyTroll').checked;
+        if (!!want.strikes !== !!Ls.strikes) { S.settings.layers = Object.assign({}, S.settings.layers, { strikes: want.strikes }); saveSettings(); renderMap(); }
         if (want.depth !== depthOn()) { S.settings.layers = Object.assign({}, S.settings.layers, { depth: want.depth }); saveSettings(); drawContours(); }
         if (want.troll !== trollOn()) {
           if (want.troll && !OTA.isPro()) { closeDlg(); OTA.requirePro('The troll zone'); return; }
@@ -773,7 +791,7 @@
         S.settings.layers = Object.assign({}, S.settings.layers, want); saveSettings(); drawOcean();
         if (!was && layersOn() && map && map.getZoom() > 10) { S.follow = false; map.setView([R().clat, R().clon], 10); }
       };
-      ['lyTroll', 'lyEdges', 'lyArrows', 'lySst', 'lyDepth'].forEach(id => { $(id).onchange = apply; });
+      ['lyTroll', 'lyStrikes', 'lyEdges', 'lyArrows', 'lySst', 'lyDepth'].forEach(id => { $(id).onchange = apply; });
       $('lyRefresh').onclick = () => { loadOcean(true); closeDlg(); };
       $('lyOk').onclick = closeDlg;
     });
@@ -844,7 +862,10 @@
       const ok = p.kn >= s.trollMin && p.kn <= s.trollMax;
       const zones = [...S.zones].map(zoneName);
       const dep = S.depth == null ? 'Depth –' : (S.depth < 0 ? 'Land' : '~' + Math.round(S.depth) + ' m');
-      h = `<div class="hudcard"><div class="hudrow"><b class="spd${ok ? ' ok' : ''}">${p.kn.toFixed(1)} kn</b>
+      if (!S.hudOpen) {
+        h = `<button class="chip hudpill${zones.length ? ' in' : ''}" id="hudPill"><b class="spd${ok ? ' ok' : ''}">${p.kn.toFixed(1)} kn</b><span>${dep}</span>${zones.length ? '<i>IN ZONE</i>' : ''}${S.trip ? '<span class="rec">● ' + IF.fmtDur(Date.now() - S.trip.startReal) + '</span>' : ''}</button>`;
+      } else
+      h = `<div class="hudcard" id="hudCard"><div class="hudrow"><b class="spd${ok ? ' ok' : ''}">${p.kn.toFixed(1)} kn</b>
         <b>${p.hdg == null ? '–' : Math.round(p.hdg) + '° ' + IF.compass(p.hdg)}</b><b style="margin-left:auto;color:#1e5189">${dep}</b></div>
         <div class="zone${zones.length ? ' in' : ''}">${zones.length ? 'IN ZONE: ' + esc(zones.join(' · ')) : 'Not in a strike zone'}</div>
         ${ok ? '<div class="small" style="color:#1b8e3e;font-weight:700">Wahoo trolling speed</div>' : ''}
@@ -855,6 +876,8 @@
     if (!S.bathy) h += `<div class="hudwarn">${S.bathyLoading ? 'Downloading depth map…' : esc(S.bathyErr || 'Depth map not downloaded yet.')} ${S.bathyLoading ? '' : '<button class="btn alt" id="hudBathy">Download</button>'}</div>`;
     if (S.viewTrip) h += `<div class="hudwarn" style="background:#efe3ff">Showing trip ${IF.dateTimeLabel(S.viewTrip.start)} · ${(S.viewTrip.dist / 1852).toFixed(1)} nm <button class="btn alt" id="hudClose">Hide</button></div>`;
     el.innerHTML = h;
+    const hp = $('hudPill'); if (hp) hp.onclick = () => { S.hudOpen = true; renderHud(); };
+    const hcd = $('hudCard'); if (hcd) hcd.onclick = () => { S.hudOpen = false; renderHud(); };
     const hg = $('hudGps'); if (hg) hg.onclick = () => { S.follow = true; startGps(); };
     const hb = $('hudBathy'); if (hb) hb.onclick = () => loadBathy(true);
     const hc = $('hudClose'); if (hc) hc.onclick = () => { S.viewTrip = null; renderMap(); };
@@ -883,6 +906,7 @@
   function startGps() {
     unlockAudio();
     if (S.gps.on) return;
+    if (SIM) { S.gps.err = null; S.gps.watch = simStart(); S.gps.on = true; renderHud(); return; }
     if (!('geolocation' in navigator)) { S.gps.err = 'This phone/browser has no GPS access.'; renderHud(); return; }
     S.gps.err = null;
     S.gps.watch = navigator.geolocation.watchPosition(onPos, e => {
@@ -893,10 +917,44 @@
   }
   function stopGps() {
     if (S.trip) stopTrip();
-    if (S.gps.watch != null) navigator.geolocation.clearWatch(S.gps.watch);
+    if (S.gps.watch != null) { if (SIM) clearInterval(S.gps.watch); else navigator.geolocation.clearWatch(S.gps.watch); }
     S.gps = { on: false, pos: null, err: null, watch: null }; S.zones = new Set();
     try { if (S.wl) S.wl.release(); } catch (e) { /* ignore */ }
     renderMap();
+  }
+  // pretend boat: leaves Avarua, then trolls a loop along the wahoo wall at about 7 kn (moves 8x faster than real time)
+  function simRoute() {
+    const r = R(), pts = [[-21.2005, -159.7860], [-21.188, -159.786]];
+    const mid = (S.settings.wahooMin + S.settings.wahooMax) / 2;
+    for (let b = 0; b <= 360; b += 10) {
+      let lat = r.clat, lon = r.clon, hit = null;
+      for (let d = 2000; d <= 15000; d += 100) {
+        const la = r.clat + d * Math.cos(b * Math.PI / 180) / 111320, lo = r.clon + d * Math.sin(b * Math.PI / 180) / (111320 * Math.cos(r.clat * Math.PI / 180));
+        const z = S.bathy ? IF.depthAt(S.bathy, la, lo) : null;
+        lat = la; lon = lo;
+        if (z != null ? z >= mid : d >= 6500) { hit = [la, lo]; break; }
+      }
+      pts.push(hit || [lat, lon]);
+    }
+    const s = pts.findIndex((q, i) => i > 1 && q[0] > -21.2) ; // start the loop on the north side, near the harbour
+    return pts.slice(0, 2).concat(pts.slice(Math.max(2, s)), pts.slice(2, Math.max(2, s)));
+  }
+  function simStart() {
+    const route = simRoute(), kn = 7, step = kn / 1.943844 * 8;
+    let i = 0, lat = route[0][0], lon = route[0][1];
+    const tick = () => {
+      let left = step;
+      while (left > 0) {
+        const nx = route[(i + 1) % route.length], d = IF.distM(lat, lon, nx[0], nx[1]);
+        if (d <= left) { lat = nx[0]; lon = nx[1]; left -= d; i = (i + 1) % route.length; if (i === 0) i = 1; }
+        else { lat += (nx[0] - lat) * left / d; lon += (nx[1] - lon) * left / d; left = 0; }
+      }
+      const nx = route[(i + 1) % route.length];
+      const sway = Math.sin(Date.now() / 7000) * 0.6;
+      onPos({ coords: { latitude: lat, longitude: lon, accuracy: 6, speed: (kn + sway) / 1.943844, heading: IF.bearingTo(lat, lon, nx[0], nx[1]) }, timestamp: Date.now() });
+    };
+    tick();
+    return setInterval(tick, 1000);
   }
   function onPos(p) {
     const c = p.coords, prev = S.gps.pos, t = p.timestamp || Date.now();
@@ -969,7 +1027,7 @@
     try { k.cond = snapshot(t); } catch (e) { /* ignore */ }
     S.strikes.unshift(k); saveStrikes();
     try { navigator.vibrate && navigator.vibrate([120, 80, 120]); } catch (e) { /* ignore */ }
-    toast(`⚡ Strike ${n} saved at ${IF.hhmm(t)}. Tap the ⚡ on the map to log the fish.`, true);
+    toast(`⚡ Strike ${n} saved`, true);
     renderMap();
   }
   function strikeDialog(k) {
@@ -1103,7 +1161,7 @@
           lure: $('cLure').value.trim(), notes: $('cNotes').value.trim(), t,
           lat: g ? g.lat : null, lon: g ? g.lon : null, tripId: at ? at.tripId : S.trip ? S.trip.id : null, strikeId: at ? at.id : undefined, cond: snapshot(t)
         });
-        saveCatches(); OTA.pushItem('catches', S.catches[0]); closeDlg(); refreshAll(); toast(sp + ' logged', true);
+        saveCatches(); if (!SIM) OTA.pushItem('catches', S.catches[0]); closeDlg(); refreshAll(); toast(sp + ' logged', true);
       };
     });
   }
@@ -1266,6 +1324,12 @@
   async function start() {
     try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist(); } catch (e) { /* ignore */ }
     // recover a trip that was running when the app was closed
+    if (SIM) {
+      const bar = document.createElement('div'); bar.className = 'demobar simbar';
+      bar.innerHTML = 'SIMULATION · pretend boat · not saved <a href="?sim=0">Exit</a>';
+      document.body.appendChild(bar); document.body.classList.add('demo');
+      setTimeout(() => toast('Simulation: press ▶ Start trip on the Map. A pretend boat will troll around the island.', true), 800);
+    }
     const cur = await idb.get('current_trip');
     if (cur && cur.pts && cur.pts.length) { await finishTrip(cur); }
     $('acctBtn').onclick = () => show('acct');

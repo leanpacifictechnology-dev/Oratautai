@@ -288,3 +288,11 @@ path.pulse{animation:pulse 1.2s ease-in-out infinite}
 .fab.strike:active{transform:scale(.95);background:#991b1b}
 .strikemk{width:30px;height:30px;border-radius:50%;background:#dc2626;color:#fff;font-size:16px;display:flex;align-items:center;justify-content:center;border:2px solid #fff;box-shadow:0 1px 4px #0006;opacity:.75}
 .strikemk.cur{opacity:1}
+
+.simbar{background:#ea580c}
+.hudpill{font-size:16px;gap:10px;min-height:44px}
+.hudpill .spd{font-size:20px;font-weight:900}
+.hudpill .spd.ok{color:var(--good)}
+.hudpill i{font-style:normal;background:var(--good);color:#fff;border-radius:10px;padding:2px 8px;font-size:12px}
+.hudpill.in{outline:3px solid var(--good)}
+.hudpill .rec{color:#dc2626;font-size:13px}

@@ -431,6 +431,7 @@
   // --------------------------------------------------------------------- map
   let planLayer = null, planDayShown = null, oceanLayer = null;
   let contourLayer = null, ctrLabels = null, contourCache = null;
+  let navLayer = null;
   let map = null, tiles = null, bathyLayer = null, markLayer = null, catchLayer = null, tripLine = null, viewLine = null, boat = null;
   const MCOL = { fad: '#d62828', mark: '#7b2cbf', hotspot: '#1b8e3e' };
   function initMap() {
@@ -446,7 +447,10 @@
     tripLine = L.polyline([], { color: '#ffd400', weight: 4 }).addTo(map);
     viewLine = L.polyline([], { color: '#9b1fe8', weight: 4 }).addTo(map);
     map.on('dragstart', () => { S.follow = false; });
-    map.on('contextmenu', e => markDialog(null, e.latlng.lat, e.latlng.lng, 'fad'));
+    navLayer = L.layerGroup().addTo(map);
+    // press and hold anywhere = point card (position, depth, distance, Go to, Measure)
+    map.on('contextmenu', e => { if (e.originalEvent && e.originalEvent.preventDefault) e.originalEvent.preventDefault(); pointCard(e.latlng.lat, e.latlng.lng); });
+    map.on('click', e => { if (S.measure) { S.measure.push([e.latlng.lat, e.latlng.lng]); drawNav(); } });
     drawBathyLayer();
   }
   function drawBathyLayer() {
@@ -872,10 +876,31 @@
         ${S.trip ? `<div class="small">Trip ${IF.fmtDur(Date.now() - S.trip.startReal)} · ${(S.trip.dist / 1852).toFixed(1)} nm · max ${S.trip.max.toFixed(1)} kn</div>` : ''}
         ${p.acc > 30 ? `<div class="small" style="color:#e2681a">Weak GPS fix (±${Math.round(p.acc)} m)</div>` : ''}</div>`;
     }
+    if (S.nav) {
+      const ni = navInfo();
+      let body;
+      if (!ni) body = 'Waiting for GPS…';
+      else {
+        const st = ni.steer == null ? '' : Math.abs(ni.steer) < 10 ? '<b class="ok">▲ on course</b>' : ni.steer < 0 ? `<b class="warn">◀ ${Math.round(-ni.steer)}°</b>` : `<b class="warn">${Math.round(ni.steer)}° ▶</b>`;
+        const eta = ni.eta == null ? '' : ni.eta < 60 ? Math.round(ni.eta) + ' min' : Math.floor(ni.eta / 60) + ' h ' + Math.round(ni.eta % 60) + ' min';
+        body = `<b>${fmtNm(ni.d)}</b><span>${Math.round(ni.b)}°</span>${eta ? '<span>' + eta + '</span>' : ''}${st}`;
+      }
+      h += `<button class="chip navpill${S.nav.arrived ? ' arr' : ''}" id="hudNav">🧭 ${body}</button>`;
+    }
+    if (S.measure) h += `<button class="chip navpill meas" id="hudMeas">📏 ${S.measure.length > 1 ? '<b>' + fmtNm(S.measureTot || 0) + '</b>' + (S.measure.length > 2 ? '<span>' + (S.measure.length - 1) + ' legs</span>' : '') : 'Tap the map'} <span class="x">✕</span></button>`;
     if (S.gps.err) h += `<div class="hudwarn">${esc(S.gps.err)}</div>`;
     if (!S.bathy) h += `<div class="hudwarn">${S.bathyLoading ? 'Downloading depth map…' : esc(S.bathyErr || 'Depth map not downloaded yet.')} ${S.bathyLoading ? '' : '<button class="btn alt" id="hudBathy">Download</button>'}</div>`;
     if (S.viewTrip) h += `<div class="hudwarn" style="background:#efe3ff">Showing trip ${IF.dateTimeLabel(S.viewTrip.start)} · ${(S.viewTrip.dist / 1852).toFixed(1)} nm <button class="btn alt" id="hudClose">Hide</button></div>`;
     el.innerHTML = h;
+    const hn = $('hudNav'); if (hn) hn.onclick = () => {
+      const n = S.nav;
+      openDlg(`<h2>🧭 Going to</h2><p><b>${esc(n.name)}</b></p><p class="muted small">${IF.fmtDDM(n.lat, n.lon)}</p>
+        <div class="dlgacts"><button type="button" class="btn alt" id="nvShow">Show on map</button><button type="button" class="btn red" id="nvStop">Stop navigating</button></div>`, () => {
+        $('nvStop').onclick = () => { closeDlg(); stopNav(); };
+        $('nvShow').onclick = () => { closeDlg(); S.follow = false; const p = S.gps.pos; if (p) map.fitBounds([[p.lat, p.lon], [n.lat, n.lon]], { padding: [60, 60], maxZoom: 15 }); else map.setView([n.lat, n.lon], 14); };
+      });
+    };
+    const hm = $('hudMeas'); if (hm) hm.onclick = () => { S.measure = null; drawNav(); };
     const hp = $('hudPill'); if (hp) hp.onclick = () => { S.hudOpen = true; renderHud(); };
     const hcd = $('hudCard'); if (hcd) hcd.onclick = () => { S.hudOpen = false; renderHud(); };
     const hg = $('hudGps'); if (hg) hg.onclick = () => { S.follow = true; startGps(); };
@@ -983,7 +1008,7 @@
     }
     checkZones();
     updateBoat();
-    renderHud();
+    if (S.nav) { checkArrive(); drawNav(); } else renderHud();
   }
   function zoneName(id) {
     if (id === '__wahoo__') return `Wahoo wall ${S.settings.wahooMin}–${S.settings.wahooMax} m`;
@@ -1013,6 +1038,86 @@
     toast(msg, strong);
   }
 
+  // ------------------------------------------- point card, Go to, Measure
+  const NM = 1852;
+  const fmtNm = m => m < 185 ? Math.round(m) + ' m' : (m / NM).toFixed(m < 10 * NM ? 2 : 1) + ' nm';
+  function fromBoat(lat, lon) {
+    const p = S.gps.pos; if (!p) return null;
+    return { d: IF.distM(p.lat, p.lon, lat, lon), b: IF.bearingTo(p.lat, p.lon, lat, lon) };
+  }
+  function pointCard(lat, lon, name) {
+    if (!map) return;
+    const z = S.bathy ? IF.depthAt(S.bathy, lat, lon) : null;
+    const dep = z == null ? '' : z < 0 ? 'Land' : '~' + Math.round(z) + ' m deep';
+    const fb = fromBoat(lat, lon);
+    const html = `<div class="ptcard">${name ? `<b>${esc(name)}</b>` : ''}
+      <div class="ptpos">${IF.fmtDDM(lat, lon)}</div>
+      <div class="muted small">${lat.toFixed(5)}, ${lon.toFixed(5)}${dep ? ' · ' + dep : ''}</div>
+      ${fb ? `<div class="ptfrom">${fmtNm(fb.d)} at ${Math.round(fb.b)}° ${IF.compass(fb.b)} from the boat</div>` : ''}
+      <div class="ptbtns"><button type="button" class="btn" data-a="go">🧭 Go to</button><button type="button" class="btn alt" data-a="save">⚑ Save</button>
+      <button type="button" class="btn alt" data-a="meas">📏 Measure</button><button type="button" class="btn alt" data-a="copy">Copy</button></div></div>`;
+    const pop = L.popup({ closeButton: true, autoPan: true, maxWidth: 300, className: 'ptpop' }).setLatLng([lat, lon]).setContent(html).openOn(map);
+    const el = pop.getElement(); if (!el) return;
+    el.querySelectorAll('[data-a]').forEach(b => b.onclick = ev => {
+      ev.stopPropagation(); map.closePopup();
+      const a = b.dataset.a;
+      if (a === 'go') startNav(lat, lon, name);
+      if (a === 'save') markDialog(null, lat, lon, 'hotspot');
+      if (a === 'meas') { S.measure = [[lat, lon]]; drawNav(); toast('📏 Tap points on the map', true); }
+      if (a === 'copy') copyText(`${IF.fmtDDM(lat, lon)}  (${lat.toFixed(5)}, ${lon.toFixed(5)})`, 'Position copied');
+    });
+  }
+  function startNav(lat, lon, name) {
+    S.nav = { lat, lon, name: name || IF.fmtDDM(lat, lon), arrived: false };
+    S.hudOpen = false;
+    if (!S.gps.on) { S.follow = true; startGps(); }
+    drawNav(); renderHud();
+    toast('🧭 Going to ' + (name || 'the point') + '. Tap the bar at the top to stop.', true);
+  }
+  function stopNav() { S.nav = null; drawNav(); renderHud(); }
+  function navInfo() {
+    const n = S.nav, p = S.gps.pos; if (!n || !p) return null;
+    const d = IF.distM(p.lat, p.lon, n.lat, n.lon), b = IF.bearingTo(p.lat, p.lon, n.lat, n.lon);
+    let steer = null;
+    if (p.hdg != null && p.kn > 1) { steer = ((b - p.hdg + 540) % 360) - 180; }
+    const eta = p.kn > 1 ? d / (p.kn * NM) * 60 : null; // minutes
+    return { d, b, steer, eta };
+  }
+  function checkArrive() {
+    const n = S.nav, ni = navInfo(); if (!n || !ni) return;
+    if (!n.arrived && ni.d <= 100) {
+      n.arrived = true;
+      try { navigator.vibrate && navigator.vibrate([500, 200, 500, 200, 500]); } catch (e) { /* ignore */ }
+      if (S.settings.beep) beep(3);
+      toast('🧭 Arrived: ' + n.name, true);
+    } else if (n.arrived && ni.d > 300) n.arrived = false;
+  }
+  function drawNav() {
+    if (!navLayer) return;
+    navLayer.clearLayers();
+    const n = S.nav, p = S.gps.pos;
+    if (n) {
+      L.marker([n.lat, n.lon], { interactive: false, icon: L.divIcon({ className: '', iconSize: [28, 28], iconAnchor: [14, 14], html: '<div class="navtgt"></div>' }) }).addTo(navLayer);
+      if (p) {
+        L.polyline([[p.lat, p.lon], [n.lat, n.lon]], { color: '#fff', weight: 7, opacity: 0.8, interactive: false }).addTo(navLayer);
+        L.polyline([[p.lat, p.lon], [n.lat, n.lon]], { color: '#c026d3', weight: 4, dashArray: '10 8', interactive: false }).addTo(navLayer);
+      }
+    }
+    const m = S.measure;
+    if (m && m.length) {
+      m.forEach(q => L.circleMarker(q, { radius: 6, color: '#fff', weight: 2, fillColor: '#111827', fillOpacity: 1, interactive: false }).addTo(navLayer));
+      let tot = 0;
+      for (let i = 1; i < m.length; i++) {
+        const a = m[i - 1], b = m[i], d = IF.distM(a[0], a[1], b[0], b[1]); tot += d;
+        L.polyline([a, b], { color: '#fff', weight: 6, opacity: 0.85, interactive: false }).addTo(navLayer);
+        L.polyline([a, b], { color: '#111827', weight: 3, interactive: false }).addTo(navLayer);
+        L.marker([(a[0] + b[0]) / 2, (a[1] + b[1]) / 2], { interactive: false, icon: L.divIcon({ className: '', iconSize: [110, 20], iconAnchor: [55, 10], html: `<div class="measlbl">${fmtNm(d)} · ${Math.round(IF.bearingTo(a[0], a[1], b[0], b[1]))}°</div>` }) }).addTo(navLayer);
+      }
+      S.measureTot = tot;
+    }
+    renderHud();
+  }
+
   // ----------------------------------------------------------------- strikes
   function logStrike() {
     if (!S.trip) return;
@@ -1035,7 +1140,8 @@
     openDlg(`<h2>⚡ Strike ${k.n || ''}</h2>
       <p>${IF.dateTimeLabel(k.t)}${k.kn != null ? ' · ' + k.kn.toFixed(1) + ' kn' : ''}${k.hdg != null ? ' heading ' + IF.compass(k.hdg) : ''}${d ? ' · ' + d : ''}</p>
       <p class="muted small">${k.lat.toFixed(5)}, ${k.lon.toFixed(5)}</p>
-      <div class="dlgacts"><button type="button" class="btn alt" id="kDel">Delete</button><button type="button" class="btn alt" id="kMark">Save as spot</button><button type="button" class="btn" id="kFish">🐟 Log the fish</button></div>`, () => {
+      <div class="dlgacts"><button type="button" class="btn alt" id="kDel">Delete</button><button type="button" class="btn alt" id="kMark">Save as spot</button><button type="button" class="btn alt" id="kGo">🧭 Go to</button><button type="button" class="btn" id="kFish">🐟 Log the fish</button></div>`, () => {
+      $('kGo').onclick = () => { closeDlg(); startNav(k.lat, k.lon, 'Strike ' + (k.n || '')); };
       $('kFish').onclick = () => { closeDlg(); catchDialog(k); };
       $('kMark').onclick = () => { closeDlg(); markDialog(null, k.lat, k.lon, 'hotspot'); };
       $('kDel').onclick = () => { closeDlg(); confirmDlg('Delete this strike?', () => { S.strikes = S.strikes.filter(x => x.id !== k.id); saveStrikes(); renderMap(); }); };
@@ -1095,10 +1201,11 @@
       <label class="f">Strike-zone radius (m)</label><input type="number" id="mRad" value="${Math.round(m ? m.radius : S.settings.defaultRadius)}" inputmode="numeric">
       <label class="f">Notes</label><input type="text" id="mNotes" value="${esc(m ? m.notes : '')}">
       <div class="err" id="mErr"></div>
-      <div class="dlgacts">${m ? '<button type="button" class="btn red" id="mDel">Delete</button>' : ''}
+      <div class="dlgacts">${m ? '<button type="button" class="btn red" id="mDel">Delete</button><button type="button" class="btn alt" id="mGo">🧭 Go to</button>' : ''}
         <button type="button" class="btn alt" id="mCancel">Cancel</button><button type="button" class="btn" id="mSave">Save</button></div>`, f => {
       f.querySelectorAll('#mt button').forEach(b => b.onclick = () => { t = b.dataset.t; f.querySelectorAll('#mt button').forEach(x => x.classList.toggle('on', x === b)); });
       $('mCancel').onclick = closeDlg;
+      if (m) $('mGo').onclick = () => { closeDlg(); startNav(m.lat, m.lon, m.name); };
       if (m) $('mDel').onclick = () => {
         S.marks = S.marks.filter(x => x.id !== m.id); S.zones.delete(m.id); saveMarks(); OTA.pushItem('marks', m, true); closeDlg(); refreshAll(); toast(m.name + ' deleted');
       };

@@ -296,6 +296,9 @@
   }
   const fmtLat = v => Math.abs(v).toFixed(5) + (v < 0 ? ' S' : ' N');
   const fmtLon = v => Math.abs(v).toFixed(5) + (v < 0 ? ' W' : ' E');
+  // chartplotter style: 21° 11.234' S
+  const ddm = (v, pos, neg) => { const a = Math.abs(v); let d = Math.floor(a), m = (a - d) * 60; if (m >= 59.9995) { d++; m = 0; } return `${d}° ${m.toFixed(3).padStart(6, '0')}′ ${v < 0 ? neg : pos}`; };
+  const fmtDDM = (lat, lon) => ddm(lat, 'N', 'S') + '  ' + ddm(lon, 'E', 'W');
   function distM(lat1, lon1, lat2, lon2) {
     const p1 = lat1 * RAD, p2 = lat2 * RAD, dp = (lat2 - lat1) * RAD, dl = (lon2 - lon1) * RAD;
     const a = Math.sin(dp / 2) ** 2 + Math.cos(p1) * Math.cos(p2) * Math.sin(dl / 2) ** 2;
@@ -596,7 +599,7 @@
     REGIONS, DEFAULT_SETTINGS, SPECIES, H, D,
     parseLocal, nowLocal, dayStart, toReal, fromReal, hhmm, wday, dayLabel, dateTimeLabel, fmtDur, compass, compass8, norm,
     dayAstro, moonPhaseName, tideRates, findTides, knotsFactor, forecastUrl, marineUrl, buildDays,
-    scoreDay, scoreColor, scoreLabel, recommend, parseCoord, fmtLat, fmtLon, distM, bearingTo,
+    scoreDay, scoreColor, scoreLabel, recommend, parseCoord, fmtLat, fmtLon, fmtDDM, distM, bearingTo,
     parseBathy, bathyGeom, depthAt, depthColor, bandMask, contours, csv,
     oceanGrid, oceanUrl, parseOcean, oceanAt, bearingFrom, angleDiff, tideRange, strengthLabel, activity, activityLabel, tideStatus, pressureNote, uvNote, moonInfo
   };

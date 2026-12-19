@@ -649,6 +649,7 @@
       const [x, y, t] = f < 0.5 ? [A, B, f / 0.5] : [B, C, (f - 0.5) / 0.5];
       return [0, 1, 2].map(i => Math.round(x[i] + (y[i] - x[i]) * t)).concat([120]);
     });
+    S.tempBreak = false;
     if (Ls.sst && o.sstMin != null && o.sstMax - o.sstMin >= 0.1) {
       // temperature lines (isotherms) with °C labels
       const lats = [], lons = [];
@@ -675,9 +676,12 @@
       });
       // temperature breaks: where the water temperature changes fastest -> green dashed troll line
       const tgs = o.cells.map(c => c.tg).filter(v => v > 0).sort((a, b) => a - b);
-      const nT = tgs.length ? tgs[Math.floor(tgs.length * 0.9)] || tgs[tgs.length - 1] : 0;
-      if (nT > 0) {
+      // only a real break counts: at least about 0.2 °C change per 10 km
+      const nT = Math.max(0.04, tgs.length ? tgs[Math.floor(tgs.length * 0.9)] || tgs[tgs.length - 1] : 0);
+      S.tempBreak = false;
+      {
         const brk = ridgeLines(c => Math.min(1, c.tg / nT), 0.5);
+        S.tempBreak = brk.length > 0;
         brk.forEach(ln => {
           L.polyline(ln, { color: '#ffffff', weight: 8, opacity: 0.7, dashArray: '12 10', interactive: false }).addTo(oceanLayer);
           L.polyline(ln, { color: '#16a34a', weight: 5, opacity: 1, dashArray: '12 10', interactive: false }).addTo(oceanLayer);
@@ -727,7 +731,7 @@
       ${trollOn() && OTA.isPro() ? '<div><i class="lgsw" style="background:#22e05a"></i> 🎣 Troll zone: the best stretch of the wahoo wall today.</div>' : ''}
       ${Ls.arrows ? '<div>➤ Current direction. A longer, darker arrow means a stronger current.</div>' : ''}
       ${Ls.sst && o.sstMin != null ? `<div><i class="lgsw" style="background:linear-gradient(90deg,#2563eb,#22c5c2,#ef4444)"></i> Water ${o.sstMin.toFixed(1)}–${o.sstMax.toFixed(1)} °C</div>` : ''}
-      ${Ls.sst ? '<div>White lines = water temperature in °C. <b style="color:#16a34a">— — —</b> Green dashed line = temperature break: troll along it.</div>' : ''}
+      ${Ls.sst ? `<div>White lines = water temperature in °C. <b style="color:#16a34a">— — —</b> Green dashed line = temperature break: troll along it.</div>${S.tempBreak ? '' : '<div><b>No temperature break today</b>: the water is even across the area.</div>'}` : ''}
       <div class="muted">Model forecast on a ~9 km grid. Small rips off the reef won't show.${S.oceanErr ? ' ' + esc(S.oceanErr) : ''}</div>`;
     $('kHide').onclick = () => { S.keyOpen = false; drawOcean(); };
   }

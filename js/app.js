@@ -34,6 +34,7 @@
     settings: Object.assign({}, IF.DEFAULT_SETTINGS, ls.get('if_settings', {})),
     marks: ls.get('if_marks', []),
     catches: ls.get('if_catches', []),
+    strikes: ls.get('if_strikes', []),
     trips: ls.get('if_trips', []),
     cond: null, condWarn: null, condErr: null, loading: false, fetchedAt: null,
     bathy: null, bathyUrl: null, bathyErr: null, bathyLoading: false,
@@ -51,6 +52,7 @@
   const saveSettings = () => ls.set('if_settings', S.settings);
   const saveMarks = () => ls.set('if_marks', S.marks);
   const saveCatches = () => ls.set('if_catches', S.catches);
+  const saveStrikes = () => ls.set('if_strikes', S.strikes);
   const saveTrips = () => ls.set('if_trips', S.trips);
   const newId = p => p + '_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
 
@@ -509,10 +511,18 @@
       L.marker([c.lat, c.lon], { icon: L.divIcon({ className: '', iconSize: [24, 24], html: '<div class="fishmk">🐟</div>' }) })
         .on('click', () => toast(`${c.species}${c.kg ? ' ' + c.kg + ' kg' : ''} · ${IF.dateTimeLabel(c.t)}`)).addTo(catchLayer);
     });
+    // strikes: this trip, the trip being viewed, and the last 30 days
+    const since = now() - 30 * 24 * IF.H;
+    S.strikes.filter(k => k.regionId === R().id && (k.t >= since || (S.trip && k.tripId === S.trip.id) || (S.viewTrip && k.tripId === S.viewTrip.id))).forEach(k => {
+      const cur = S.trip && k.tripId === S.trip.id;
+      L.marker([k.lat, k.lon], { icon: L.divIcon({ className: '', iconSize: [30, 30], iconAnchor: [15, 15], html: `<div class="strikemk${cur ? ' cur' : ''}">⚡</div>` }) })
+        .on('click', () => strikeDialog(k)).addTo(catchLayer);
+    });
     tripLine.setLatLngs(S.trip ? S.trip.pts.map(p => [p[0], p[1]]) : []);
     viewLine.setLatLngs(S.viewTrip && S.viewTrip.pts ? S.viewTrip.pts.map(p => [p[0], p[1]]) : []);
     updateBoat();
     renderHud();
+    $('btnStrike').classList.toggle('hidden', !S.trip);
     const tb = $('btnTrip');
     tb.textContent = S.trip ? '■ Stop trip' : '▶ Start trip';
     tb.classList.toggle('rec', !!S.trip);
@@ -945,6 +955,35 @@
     toast(msg, strong);
   }
 
+  // ----------------------------------------------------------------- strikes
+  function logStrike() {
+    if (!S.trip) return;
+    let p = S.gps.pos && Date.now() - S.gps.pos.t < 60000 ? S.gps.pos : null;
+    const last = S.trip.pts[S.trip.pts.length - 1];
+    if (!p && last && Date.now() - last[2] < 120000) p = { lat: last[0], lon: last[1], kn: last[3] || 0, hdg: null };
+    if (!p) { toast('No GPS position yet. Wait for the GPS, then press Strike again.', true); return; }
+    const t = now(), n = S.strikes.filter(k => k.tripId === S.trip.id).length + 1;
+    const k = { id: newId('strike'), regionId: R().id, tripId: S.trip.id, n, t, lat: +p.lat.toFixed(6), lon: +p.lon.toFixed(6),
+      kn: p.kn != null ? +p.kn.toFixed(1) : null, hdg: p.hdg != null ? Math.round(p.hdg) : null,
+      depth: S.bathy ? IF.depthAt(S.bathy, p.lat, p.lon) : null };
+    try { k.cond = snapshot(t); } catch (e) { /* ignore */ }
+    S.strikes.unshift(k); saveStrikes();
+    try { navigator.vibrate && navigator.vibrate([120, 80, 120]); } catch (e) { /* ignore */ }
+    toast(`⚡ Strike ${n} saved at ${IF.hhmm(t)}. Tap the ⚡ on the map to log the fish.`, true);
+    renderMap();
+  }
+  function strikeDialog(k) {
+    const d = k.depth != null ? Math.round(k.depth) + ' m deep' : '';
+    openDlg(`<h2>⚡ Strike ${k.n || ''}</h2>
+      <p>${IF.dateTimeLabel(k.t)}${k.kn != null ? ' · ' + k.kn.toFixed(1) + ' kn' : ''}${k.hdg != null ? ' heading ' + IF.compass(k.hdg) : ''}${d ? ' · ' + d : ''}</p>
+      <p class="muted small">${k.lat.toFixed(5)}, ${k.lon.toFixed(5)}</p>
+      <div class="dlgacts"><button type="button" class="btn alt" id="kDel">Delete</button><button type="button" class="btn alt" id="kMark">Save as spot</button><button type="button" class="btn" id="kFish">🐟 Log the fish</button></div>`, () => {
+      $('kFish').onclick = () => { closeDlg(); catchDialog(k); };
+      $('kMark').onclick = () => { closeDlg(); markDialog(null, k.lat, k.lon, 'hotspot'); };
+      $('kDel').onclick = () => { closeDlg(); confirmDlg('Delete this strike?', () => { S.strikes = S.strikes.filter(x => x.id !== k.id); saveStrikes(); renderMap(); }); };
+    });
+  }
+
   // ------------------------------------------------------------------- trips
   function startTrip() {
     startGps();
@@ -1041,9 +1080,10 @@
     return out;
   }
 
-  function catchDialog() {
+  function catchDialog(at) {
+    if (at && !at.lat) at = null; // called from a button click
     let sp = IF.SPECIES[0];
-    const hasGps = !!S.gps.pos;
+    const hasGps = !!(at || S.gps.pos);
     const lures = [...new Set(S.catches.map(c => c.lure).filter(Boolean))].slice(0, 20);
     openDlg(`<h2>Log a catch</h2>
       <div class="seg" id="cs">${IF.SPECIES.map((x, i) => `<button type="button" data-s="${esc(x)}" class="${i ? '' : 'on'}">${esc(x)}</button>`).join('')}</div>
@@ -1051,17 +1091,17 @@
       <label class="f">Lure / bait</label><input type="text" id="cLure" list="lureList" placeholder="e.g. blue & silver skirt">
       <datalist id="lureList">${lures.map(l => `<option value="${esc(l)}">`).join('')}</datalist>
       <label class="f">Notes</label><input type="text" id="cNotes" placeholder="birds, speed, depth…">
-      <label class="toggle">Save GPS position ${hasGps ? '' : '<span class="muted small">(GPS off)</span>'}<input type="checkbox" id="cGps" ${hasGps ? 'checked' : 'disabled'}></label>
+      <label class="toggle">${at ? 'Save the strike position' : 'Save GPS position'} ${hasGps ? '' : '<span class="muted small">(GPS off)</span>'}<input type="checkbox" id="cGps" ${hasGps ? 'checked' : 'disabled'}></label>
       <div class="dlgacts"><button type="button" class="btn alt" id="cCancel">Cancel</button><button type="button" class="btn" id="cSave">Save catch</button></div>`, f => {
       f.querySelectorAll('#cs button').forEach(b => b.onclick = () => { sp = b.dataset.s; f.querySelectorAll('#cs button').forEach(x => x.classList.toggle('on', x === b)); });
       $('cCancel').onclick = closeDlg;
       $('cSave').onclick = () => {
-        const t = now(), g = $('cGps').checked && S.gps.pos;
+        const t = at ? at.t : now(), g = $('cGps').checked && (at || S.gps.pos);
         const kg = parseFloat($('cKg').value);
         S.catches.unshift({
           id: newId('catch'), regionId: R().id, species: sp, kg: isNaN(kg) ? null : kg,
           lure: $('cLure').value.trim(), notes: $('cNotes').value.trim(), t,
-          lat: g ? S.gps.pos.lat : null, lon: g ? S.gps.pos.lon : null, tripId: S.trip ? S.trip.id : null, cond: snapshot(t)
+          lat: g ? g.lat : null, lon: g ? g.lon : null, tripId: at ? at.tripId : S.trip ? S.trip.id : null, strikeId: at ? at.id : undefined, cond: snapshot(t)
         });
         saveCatches(); OTA.pushItem('catches', S.catches[0]); closeDlg(); refreshAll(); toast(sp + ' logged', true);
       };
@@ -1090,9 +1130,9 @@
     } else {
       const ts = myTrips();
       el.innerHTML = ts.length ? ts.map(t => {
-        const n = S.catches.filter(c => c.tripId === t.id).length;
+        const n = S.catches.filter(c => c.tripId === t.id).length, ns = S.strikes.filter(k => k.tripId === t.id).length;
         return `<div class="item"><h3>${IF.dateTimeLabel(t.start)}</h3>
-        <p>${IF.fmtDur(t.end - t.start)} h · ${(t.dist / 1852).toFixed(1)} nm · max ${t.max.toFixed(1)} kn · ${n} fish</p>
+        <p>${IF.fmtDur(t.end - t.start)} h · ${(t.dist / 1852).toFixed(1)} nm · max ${t.max.toFixed(1)} kn · ${ns} strikes · ${n} fish</p>
         <div class="acts"><button class="ghost" data-view="${t.id}">Show on map</button><button class="ghost danger" data-del="${t.id}">Delete</button></div></div>`;
       }).join('') : '<p class="muted center pad">No trips yet. Press ▶ Start trip on the Map tab when you leave the harbour.</p>';
       el.querySelectorAll('[data-view]').forEach(b => b.onclick = () => viewTrip(b.dataset.view));
@@ -1101,8 +1141,8 @@
       }));
     }
   }
-  function confirmDlg(q, yes) {
-    openDlg(`<h2>${esc(q)}</h2><div class="dlgacts"><button type="button" class="btn alt" id="qNo">Cancel</button><button type="button" class="btn red" id="qYes">Delete</button></div>`, () => {
+  function confirmDlg(q, yes, yesLabel) {
+    openDlg(`<h2>${esc(q)}</h2><div class="dlgacts"><button type="button" class="btn alt" id="qNo">Cancel</button><button type="button" class="btn red" id="qYes">${esc(yesLabel || 'Delete')}</button></div>`, () => {
       $('qNo').onclick = closeDlg; $('qYes').onclick = () => { closeDlg(); yes(); };
     });
   }
@@ -1200,7 +1240,8 @@
   }
 
   // ----------------------------------------------------------------- buttons
-  $('btnTrip').onclick = () => { if (S.trip) stopTrip(); else startTrip(); };
+  $('btnStrike').onclick = logStrike;
+  $('btnTrip').onclick = () => { if (S.trip) confirmDlg('Stop this trip and save it?', stopTrip, 'Stop trip'); else startTrip(); };
   $('btnCenter').onclick = () => {
     S.follow = true; startGps();
     if (S.gps.pos) map.setView([S.gps.pos.lat, S.gps.pos.lon], Math.max(map.getZoom(), 14));

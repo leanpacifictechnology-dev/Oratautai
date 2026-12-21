@@ -31,6 +31,7 @@ window.OTA = (function () {
   /** Current plan: 'free' | 'pro' | 'charter'. */
   function plan() {
     if (!enabled) return 'charter';
+    if (!CFG.plansLive && !demo) return A.user ? 'charter' : 'free';
     const e = A.ent;
     if (!A.user || !e) return 'free';
     const until = tsMs(e.until);
@@ -112,11 +113,9 @@ window.OTA = (function () {
       </ul>
       <button class="btn google big" id="wGoogle"><svg class="gicon" viewBox="0 0 48 48" aria-hidden="true"><path fill="#FFC107" d="M43.6 20.1H42V20H24v8h11.3C33.7 32.7 29.2 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 12.9 4 4 12.9 4 24s8.9 20 20 20 20-8.9 20-20c0-1.3-.1-2.6-.4-3.9z"/><path fill="#FF3D00" d="m6.3 14.7 6.6 4.8C14.7 15.1 19 12 24 12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 16.3 4 9.7 8.3 6.3 14.7z"/><path fill="#4CAF50" d="M24 44c5.2 0 9.9-2 13.4-5.2l-6.2-5.2c-2 1.5-4.5 2.4-7.2 2.4-5.2 0-9.6-3.3-11.3-8l-6.5 5C9.5 39.6 16.2 44 24 44z"/><path fill="#1976D2" d="M43.6 20.1H42V20H24v8h11.3c-.8 2.2-2.2 4.2-4.1 5.6l6.2 5.2C37 39.2 44 34 44 24c0-1.3-.1-2.6-.4-3.9z"/></svg> Continue with Google</button>
       <button class="btn alt big" id="wSign">Use my mobile number</button>
-      <button class="ghost" id="wSkip">Continue without an account</button>
       <p class="muted small center">New accounts get ${CFG.trialDays} days of Pro free. No card needed.</p></div>`, el => {
       el.querySelector('#wGoogle').onclick = googleSignIn;
       el.querySelector('#wSign').onclick = () => showPhone('signup');
-      el.querySelector('#wSkip').onclick = () => { try { localStorage.setItem('ot_welcomed', '1'); } catch (e) { /* ignore */ } closeSheet(); };
     }, { sticky: true });
   }
 
@@ -195,7 +194,7 @@ window.OTA = (function () {
           if (!snap.exists && A.pendingReg) {
             await ref.set(Object.assign({ phone: u.phoneNumber, createdAt: firebase.firestore.FieldValue.serverTimestamp(), regionId: 'rarotonga' }, A.pendingReg));
             A.profile = (await ref.get()).data();
-            closeSheet(); toast('Welcome to Ora Tautai! Your ' + CFG.trialDays + '-day Pro trial has started.', true);
+            closeSheet(); toast(CFG.plansLive || demo ? 'Welcome to Ora Tautai! Your ' + CFG.trialDays + '-day Pro trial has started.' : 'Welcome to Ora Tautai!', true);
           } else if (!snap.exists) {
             showProfileForm();
           } else { A.profile = snap.data(); closeSheet(); toast('Logged in', true); }
@@ -253,7 +252,7 @@ window.OTA = (function () {
         await ref.set({ name, email, marketing: el.querySelector('#pNews').checked, phone: A.user.phoneNumber || null,
           createdAt: firebase.firestore.FieldValue.serverTimestamp(), regionId: 'rarotonga' });
         A.profile = (await ref.get()).data(); closeSheet(); emit(); syncNow();
-        toast('Welcome to Ora Tautai! Your ' + CFG.trialDays + '-day Pro trial has started.', true);
+        toast(CFG.plansLive || demo ? 'Welcome to Ora Tautai! Your ' + CFG.trialDays + '-day Pro trial has started.' : 'Welcome to Ora Tautai!', true);
       };
       btn.onclick = async () => {
         err.textContent = '';
@@ -476,7 +475,7 @@ window.OTA = (function () {
   }
 
   return {
-    enabled, init, onChange, plan, isPro, requirePro, showPaywall, showWelcome, showPhone, renderAccount, syncNow, pushItem, daysLeft, onTrial,
+    enabled, init, onChange, googleSignIn, state: () => A, showProfile: () => showProfileForm(), logout: () => auth && auth.signOut(), plan, isPro, requirePro, showPaywall, showWelcome, showPhone, renderAccount, syncNow, pushItem, daysLeft, onTrial,
     get state() { return A; }
   };
 })();

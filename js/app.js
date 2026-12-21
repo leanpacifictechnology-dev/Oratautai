@@ -1555,6 +1555,36 @@
 
   window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); S.installEvt = e; if (S.view === 'set') renderSettings(); });
 
+  // ------------------------------------------------------- splash / sign-in gate
+  function gate(on, st) {
+    let g = $('gate');
+    document.body.classList.toggle('gated', !!on);
+    if (!on) { if (g) g.remove(); return; }
+    if (!g) { g = document.createElement('div'); g.id = 'gate'; document.body.appendChild(g); }
+    const waiting = !st.ready, needProfile = st.ready && st.user && !st.profile;
+    g.innerHTML = `<div class="gate-in">
+      <img src="icons/logo-stacked.png" alt="Ora Tautai" class="gate-logo">
+      <p class="gate-tag">Fish smarter around Rarotonga</p>
+      <ul class="gate-list">
+        <li><span>🎣</span><div><b>Know when</b><br>Daily fishing score, best bite times, tides and moon</div></li>
+        <li><span>🗺️</span><div><b>Know where</b><br>Troll lines on current edges, temperature breaks and the wahoo wall</div></li>
+        <li><span>⚡</span><div><b>Stay on the fish</b><br>Live GPS, strike-zone alerts, one-tap strikes and a catch log</div></li>
+      </ul>
+      ${waiting ? '<p class="gate-wait">Loading…</p>' : needProfile ? `<button class="btn big" id="gFinish">Finish creating your account</button><button class="ghost" id="gOut">Log out</button>` : `
+      <button class="btn google big" id="gGoogle"><svg class="gicon" viewBox="0 0 48 48" aria-hidden="true"><path fill="#FFC107" d="M43.6 20.1H42V20H24v8h11.3C33.7 32.7 29.2 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 12.9 4 4 12.9 4 24s8.9 20 20 20 20-8.9 20-20c0-1.3-.1-2.6-.4-3.9z"/><path fill="#FF3D00" d="m6.3 14.7 6.6 4.8C14.7 15.1 19 12 24 12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 16.3 4 9.7 8.3 6.3 14.7z"/><path fill="#4CAF50" d="M24 44c5.2 0 9.9-2 13.4-5.2l-6.2-5.2c-2 1.5-4.5 2.4-7.2 2.4-5.2 0-9.6-3.3-11.3-8l-6.5 5C9.5 39.6 16.2 44 24 44z"/><path fill="#1976D2" d="M43.6 20.1H42V20H24v8h11.3c-.8 2.2-2.2 4.2-4.1 5.6l6.2 5.2C37 39.2 44 34 44 24c0-1.3-.1-2.6-.4-3.9z"/></svg> Continue with Google</button>
+      <button class="btn alt big" id="gSignup">Sign up with my mobile number</button>
+      <button class="ghost" id="gLogin">Already registered? Log in with mobile</button>`}
+      ${st.error ? `<p class="err">${esc(st.error)}</p>` : ''}
+      <p class="gate-legal"><a href="legal/terms.html" target="_blank">Terms</a> · <a href="legal/privacy.html" target="_blank">Privacy</a> · Lean Fibertech Ltd</p>
+    </div>`;
+    const b = id => g.querySelector('#' + id);
+    if (b('gGoogle')) b('gGoogle').onclick = () => OTA.googleSignIn();
+    if (b('gSignup')) b('gSignup').onclick = () => OTA.showPhone('signup');
+    if (b('gLogin')) b('gLogin').onclick = () => OTA.showPhone('login');
+    if (b('gFinish')) b('gFinish').onclick = () => OTA.showProfile();
+    if (b('gOut')) b('gOut').onclick = () => OTA.logout();
+  }
+
   // ------------------------------------------------------------------ start
   async function start() {
     try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist(); } catch (e) { /* ignore */ }
@@ -1568,17 +1598,25 @@
     const cur = await idb.get('current_trip');
     if (cur && cur.pts && cur.pts.length) { await finishTrip(cur); }
     $('acctBtn').onclick = () => show('acct');
+    // Everything below the splash page needs a signed-in, registered user
+    let booted = false;
+    const boot = () => {
+      if (booted) return; booted = true;
+      renderCond();
+      loadConditions();
+      loadBathy(false);
+      setInterval(() => { if (S.view === 'cond' && S.cond) renderCond(); }, 5 * 60000);
+    };
     OTA.onChange(st => {
-      if (!st.user && S.view === 'acct') OTA.renderAccount();
+      const locked = OTA.enabled && (!st.ready || !st.user || !st.profile);
+      gate(locked, st);
+      if (locked) return;
+      boot();
+      if (S.view === 'acct') OTA.renderAccount();
       refreshAll(); if (S.bathy) renderBathy();
-      let welcomed = false; try { welcomed = !!localStorage.getItem('ot_welcomed'); } catch (e) { /* ignore */ }
-      if (OTA.enabled && st.ready && !st.user && !welcomed && !S._welcomeShown) { S._welcomeShown = true; OTA.showWelcome(); }
     });
+    if (OTA.enabled) gate(true, { ready: false });
     OTA.init();
-    renderCond();
-    loadConditions();
-    loadBathy(false);
-    setInterval(() => { if (S.view === 'cond' && S.cond) renderCond(); }, 5 * 60000);
     if ('serviceWorker' in navigator && location.protocol === 'https:') {
       navigator.serviceWorker.register('sw.js').then(reg => {
         // check for a new version each time the app is opened or brought back

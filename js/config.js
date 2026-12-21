@@ -11,8 +11,11 @@ window.OT_CONFIG = {
     messagingSenderId: '205132999425',
     appId: '1:205132999425:web:067f4bc36a778b204c8900'
   },
-  // Accounts stay OFF until the backend (Cloud Functions + rules) is deployed. Then set to true.
-  accounts: false,
+  // Accounts ON: the app is locked behind sign-in (splash page only for visitors).
+  accounts: true,
+  // Pro/Free limits switch on once the Cloud Functions backend (trials, plans) is deployed.
+  // Until then every signed-in user has full access.
+  plansLive: false,
   functionsRegion: 'australia-southeast1',
 
   // Payments are OFF until the Bank of the Cook Islands online payment application is complete.

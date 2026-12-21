@@ -11,7 +11,7 @@ window.OTA = (function () {
   if (qs.get('demo') === '0') { try { sessionStorage.removeItem('ot_demo'); ['__fbstore', '__user', '__admin', 'ot_welcomed'].forEach(k => localStorage.removeItem(k)); } catch (e) { /* ignore */ } }
   let demo = false; try { demo = sessionStorage.getItem('ot_demo') === '1'; } catch (e) { /* ignore */ }
   if (demo) CFG.firebase = { apiKey: 'demo', projectId: 'demo' };
-  const enabled = !!(CFG.firebase && CFG.firebase.apiKey);
+  const enabled = demo || !!(CFG.firebase && CFG.firebase.apiKey && CFG.accounts !== false);
   const $ = id => document.getElementById(id);
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const payOn = () => !!(CFG.payments && CFG.payments.enabled);

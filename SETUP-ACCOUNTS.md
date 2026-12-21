@@ -25,6 +25,9 @@ Accounts stay **off** until Firebase is set up. Until then the app keeps working
      - Default admin: **leanpacifictechnology@gmail.com** (log in with Google). Add more with `ADMIN_EMAILS`.
    - Under **Variables**, add `FIREBASE_PROJECT_ID`: your project ID (shown in Project settings)
 
+## 2b. Switch accounts on
+The web config is already in `js/config.js` (project `oro-tautai`). Once the GitHub "Deploy Firebase backend" action has run successfully, set `accounts: true` in `js/config.js`.
+
 ## 3. Bank of the Cook Islands card payments
 Ask BCI Merchant Services for **online / e-commerce card payments (internet payment gateway)** for Lean Fibertech Ltd. Ask for:
 - the integration guide (API documentation)

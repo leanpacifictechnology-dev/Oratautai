@@ -2,7 +2,17 @@
 window.OT_CONFIG = {
   // Paste the Firebase web config here (Firebase console → Project settings → Your apps → Web app).
   // While this is null the app runs with everything unlocked and no accounts (as before).
-  firebase: null,
+  // Firebase project oro-tautai (these web values are public by design)
+  firebase: {
+    apiKey: 'AIzaSyC3Q0FCWZIYBfgc8KFLeFpedDzhyOjO0hY',
+    authDomain: 'oro-tautai.firebaseapp.com',
+    projectId: 'oro-tautai',
+    storageBucket: 'oro-tautai.firebasestorage.app',
+    messagingSenderId: '205132999425',
+    appId: '1:205132999425:web:067f4bc36a778b204c8900'
+  },
+  // Accounts stay OFF until the backend (Cloud Functions + rules) is deployed. Then set to true.
+  accounts: false,
   functionsRegion: 'australia-southeast1',
 
   // Payments are OFF until the Bank of the Cook Islands online payment application is complete.

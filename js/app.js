@@ -1259,6 +1259,87 @@
     return out;
   }
 
+  // Full conditions report saved with a catch: the hour before, the hour of, the hour after; sun, moon, tides
+  function catchReport(t) {
+    if (!S.cond) return null;
+    const d = S.cond.days.find(x => x.date === IF.dayStart(t)); if (!d) return null;
+    const H = 3600000, h0 = Math.floor(t / H) * H;
+    const all = S.cond.days.flatMap(x => x.hours);
+    const pick = ['t', 'wind', 'windDir', 'gust', 'press', 'pTrend', 'cloud', 'rain', 'air', 'wave', 'swell', 'swellDir', 'swellP', 'sst', 'cur', 'curDir', 'sea', 'rate', 'score'];
+    const hours = [h0 - H, h0, h0 + H].map(x => all.find(h => h.t === x)).filter(Boolean)
+      .map(h => Object.fromEntries(pick.filter(k => h[k] != null).map(k => [k, typeof h[k] === 'number' ? +h[k].toFixed(3) : h[k]])));
+    if (!hours.length) return null;
+    const a = d.astro || {};
+    let mi = null; try { mi = IF.moonInfo(IF.toReal(t, off())); } catch (e) { /* ignore */ }
+    const near = (S.cond.tides || []).filter(x => Math.abs(x.time - t) <= 14 * H);
+    return { v: 1, hours, tides: near.map(x => ({ t: x.time, h: +x.height.toFixed(2), high: x.high })),
+      astro: { sunrise: a.sunrise, sunset: a.sunset, moonrise: a.moonrise, moonset: a.moonset, majors: a.majors, minors: a.minors, illum: a.illum, phaseName: a.phaseName },
+      moonNext: mi && mi.next ? mi.next.slice(0, 2).map(x => ({ n: x.n, t: IF.fromReal(x.real, off()) })) : null };
+  }
+  // Plain-language reasons the fish were there, from a saved report
+  function biteNotes(c) {
+    const r = c.rep, t = c.t, out = []; if (!r) return out;
+    const a = r.astro || {}, hm = x => IF.hhmm(x), M = 60000;
+    if (a.sunrise && Math.abs(t - a.sunrise) <= 100 * M) out.push(`<b>Dawn bite</b>: sunrise was ${hm(a.sunrise)}.`);
+    else if (a.sunset && Math.abs(t - a.sunset) <= 100 * M) out.push(`<b>Dusk bite</b>: sunset was ${hm(a.sunset)}.`);
+    const tides = (r.tides || []).slice().sort((x, y) => x.t - y.t);
+    const prev = tides.filter(x => x.t <= t).pop(), next = tides.find(x => x.t > t);
+    if (prev) out.push(`<b>Tide</b>: ${prev.high ? 'high' : 'low'} tide about ${hm(prev.t)}, so the fish came on the <b>${prev.high ? 'falling' : 'rising'} tide</b>${next ? ` (next ${next.high ? 'high' : 'low'} ${hm(next.t)})` : ''}.`);
+    const maj = (a.majors || []).filter(Boolean), mnr = (a.minors || []).filter(Boolean);
+    const inMaj = maj.find(x => Math.abs(t - x) <= 75 * M), inMin = mnr.find(x => Math.abs(t - x) <= 45 * M);
+    const rng = (x, w) => `${hm(x - w * M)}–${hm(x + w * M)}`;
+    if (inMaj) out.push(`<b>Moon</b>: right in the <b>major</b> feeding period (${rng(inMaj, 75)}).`);
+    else if (inMin) out.push(`<b>Moon</b>: in a <b>minor</b> feeding period (${rng(inMin, 45)}).`);
+    else if (maj.length) { const nm = maj.slice().sort((x, y) => Math.abs(t - x) - Math.abs(t - y))[0]; out.push(`<b>Moon</b>: the major feeding period was ${rng(nm, 75)}, ${nm > t ? 'just after' : 'before'} the bite.`); }
+    if (a.illum != null) {
+      const nx = (r.moonNext || []).find(x => /Full|New/.test(x.n));
+      const days = nx ? Math.round((nx.t - t) / 86400000) : null;
+      out.push(`${a.phaseName || 'Moon'}, ${Math.round(a.illum * 100)}% lit${nx && days >= 0 && days <= 7 ? `, ${days === 0 ? 'the day of' : days + ' days before'} the ${nx.n.toLowerCase()}` : ''}.`);
+    }
+    const h = (r.hours || []).find(x => x.t === Math.floor(t / 3600000) * 3600000) || r.hours[1] || r.hours[0];
+    if (h && h.wind != null && c.lat != null) {
+      const g = R(), side = IF.bearingTo(g.clat, g.clon, c.lat, c.lon), lee = (h.windDir + 180) % 360, dd = IF.angleDiff(side, lee);
+      const sideName = IF.compass(side);
+      if (dd <= 60) out.push(`<b>Lee side</b>: a ${Math.round(h.wind)} kn ${IF.compass(h.windDir)} wind put this ${sideName} spot in the shelter of the island.`);
+      else if (dd >= 120) out.push(`<b>Windward side</b>: this ${sideName} spot faced the ${Math.round(h.wind)} kn ${IF.compass(h.windDir)} wind.`);
+    }
+    if (h && h.pTrend != null && Math.abs(h.pTrend) >= 1) out.push(`Pressure was <b>${h.pTrend < 0 ? 'falling' : 'rising'}</b> (${h.pTrend > 0 ? '+' : ''}${h.pTrend.toFixed(1)} hPa in 3 h).`);
+    const ss = (r.hours || []).map(x => x.sst).filter(x => x != null);
+    if (ss.length > 1) { const dv = Math.max(...ss) - Math.min(...ss); out.push(dv < 0.15 ? `Water temperature steady at ${ss[0].toFixed(1)} °C.` : `Water temperature moving: ${Math.min(...ss).toFixed(1)}–${Math.max(...ss).toFixed(1)} °C.`); }
+    return out;
+  }
+  function catchReportDialog(c) {
+    const r = c.rep, rows = [];
+    let table = '';
+    if (r && r.hours && r.hours.length) {
+      const hs = r.hours, cell = f => hs.map(h => `<td>${f(h)}</td>`).join('');
+      const v = (x, f) => x == null ? '–' : f(x);
+      rows.push(['Wind', cell(h => v(h.wind, w => `${Math.round(w)} kn ${IF.compass(h.windDir)}`))]);
+      rows.push(['Gusts', cell(h => v(h.gust, g => Math.round(g) + ' kn'))]);
+      rows.push(['Pressure', cell(h => v(h.press, p => p.toFixed(1)))]);
+      rows.push(['Cloud', cell(h => v(h.cloud, x => Math.round(x) + '%') + (h.rain ? ' 🌧' : ''))]);
+      rows.push(['Waves', cell(h => v(h.wave, w => w.toFixed(1) + ' m'))]);
+      rows.push(['Swell', cell(h => v(h.swell, w => `${w.toFixed(1)} m ${h.swellDir != null ? IF.compass(h.swellDir) : ''}${h.swellP ? ' ' + Math.round(h.swellP) + ' s' : ''}`))]);
+      rows.push(['Water', cell(h => v(h.sst, x => x.toFixed(1) + ' °C'))]);
+      rows.push(['Current', cell(h => v(h.cur, x => `${x.toFixed(1)} kn → ${IF.compass(h.curDir)}`))]);
+      rows.push(['Tide', cell(h => v(h.sea != null ? h.rate : null, x => x > 0.02 ? 'rising' : x < -0.02 ? 'falling' : 'slack'))]);
+      table = `<table class="reptab"><tr><th></th>${hs.map(h => `<th>${IF.hhmm(h.t)}</th>`).join('')}</tr>${rows.filter(([, tds]) => tds.replace(/<td>–<\/td>/g, '').length).map(([k, tds]) => `<tr><th>${k}</th>${tds}</tr>`).join('')}</table>`;
+    }
+    const notes = biteNotes(c);
+    const same = S.catches.filter(x => x.t === c.t && x.species === c.species && x.where === c.where).length;
+    openDlg(`<h2>🐟 ${same > 1 ? same + ' × ' : ''}${esc(c.species)}${c.kg ? ' · ' + c.kg + ' kg' + (same > 1 ? ' each' : '') : ''}</h2>
+      <p>${IF.dateTimeLabel(c.t)}${c.where ? ' · <b>' + esc(c.where) + '</b>' : ''}</p>
+      ${c.lat != null ? `<p class="muted small">${IF.fmtDDM(c.lat, c.lon)}</p>` : ''}
+      ${c.lure ? `<p>Lure: ${esc(c.lure)}</p>` : ''}${c.notes ? `<p>Notes: ${esc(c.notes)}</p>` : ''}
+      ${notes.length ? `<h3 class="rephd">Why the fish were there</h3><ul class="repnotes">${notes.map(n => `<li>${n}</li>`).join('')}</ul>` : ''}
+      ${table ? `<h3 class="rephd">Conditions</h3>${table}<p class="muted small">Forecast-model data for around Rarotonga, not measured on the boat.</p>`
+        : `<h3 class="rephd">Conditions</h3>${Object.entries(c.cond || {}).map(([k, x]) => `<div>${esc(k)}: <b>${esc(x)}</b></div>`).join('') || '<p class="muted">No conditions saved.</p>'}`}
+      <div class="dlgacts">${c.lat != null ? '<button type="button" class="btn alt" id="rGo">🧭 Go to</button>' : ''}<button type="button" class="btn" id="rClose">Close</button></div>`, () => {
+      $('rClose').onclick = closeDlg;
+      if (c.lat != null) $('rGo').onclick = () => { closeDlg(); show('map'); startNav(c.lat, c.lon, c.where || c.species); };
+    });
+  }
+
   function catchDialog(at) {
     if (at && !at.lat) at = null; // called from a button click
     let sp = IF.SPECIES[0];
@@ -1290,12 +1371,12 @@
         else if (wh.startsWith('m:')) { const m = S.marks.find(x => x.id === wh.slice(2)); if (m) { g = m; where = m.name; } }
         const kg = parseFloat($('cKg').value), n = Math.max(1, Math.min(50, parseInt($('cN').value, 10) || 1));
         const inTrip = S.trip && t >= S.trip.start;
-        const cond = snapshot(t);
+        const cond = snapshot(t), rep = catchReport(t);
         for (let i = 0; i < n; i++) {
           S.catches.unshift({
             id: newId('catch'), regionId: R().id, species: sp, kg: isNaN(kg) ? null : kg,
             lure: $('cLure').value.trim(), notes: $('cNotes').value.trim(), t, where: where || undefined,
-            lat: g ? g.lat : null, lon: g ? g.lon : null, tripId: at ? at.tripId : inTrip ? S.trip.id : null, strikeId: at ? at.id : undefined, cond
+            lat: g ? g.lat : null, lon: g ? g.lon : null, tripId: at ? at.tripId : inTrip ? S.trip.id : null, strikeId: at ? at.id : undefined, cond, rep: rep || undefined
           });
           if (!SIM) OTA.pushItem('catches', S.catches[0]);
         }
@@ -1315,10 +1396,9 @@
       const cs = myCatches();
       el.innerHTML = cs.length ? cs.map(c => `<div class="item"><h3>🐟 ${esc(c.species)}${c.kg ? ' · ' + c.kg + ' kg' : ''}</h3>
         <p>${IF.dateTimeLabel(c.t)}${c.where ? ' · ' + esc(c.where) : ''}${c.lure ? ' · ' + esc(c.lure) : ''}</p>
-        <details><summary>Conditions</summary>${Object.entries(c.cond || {}).map(([k, v]) => `<div>${esc(k)}: <b>${esc(v)}</b></div>`).join('')}
-        ${c.lat != null ? `<div>Position: <b>${IF.fmtLat(c.lat)}, ${IF.fmtLon(c.lon)}</b></div>` : ''}${c.notes ? `<div>Notes: ${esc(c.notes)}</div>` : ''}</details>
-        <div class="acts"><button class="ghost danger" data-del="${c.id}">Delete</button></div></div>`).join('')
+        <div class="acts"><button class="ghost" data-rep="${c.id}">Conditions report</button><button class="ghost danger" data-del="${c.id}">Delete</button></div></div>`).join('')
         : '<p class="muted center pad">No catches yet. Log every fish. The app saves the time, spot, tide, moon, wind and sea temperature, so over time you can see what really works.</p>';
+      el.querySelectorAll('[data-rep]').forEach(b => b.onclick = () => { const c = S.catches.find(x => x.id === b.dataset.rep); if (c) catchReportDialog(c); });
       el.querySelectorAll('[data-del]').forEach(b => b.onclick = () => confirmDlg('Delete this catch?', () => {
         OTA.pushItem('catches', { id: b.dataset.del }, true);
         S.catches = S.catches.filter(x => x.id !== b.dataset.del); saveCatches(); refreshAll();

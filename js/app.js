@@ -565,6 +565,7 @@
     updateBoat();
     renderHud();
     $('btnStrike').classList.toggle('hidden', !S.trip);
+    $('btnStrike').textContent = pro() ? '⚡ STRIKE' : '⚡ STRIKE 🔒';
     const tb = $('btnTrip');
     tb.textContent = S.trip ? '■ Stop trip' : '▶ Start trip';
     tb.classList.toggle('rec', !!S.trip);
@@ -1080,8 +1081,8 @@
       <div class="ptpos">${IF.fmtDDM(lat, lon)}</div>
       <div class="muted small">${lat.toFixed(5)}, ${lon.toFixed(5)}${dep ? ' · ' + dep : ''}</div>
       ${fb ? `<div class="ptfrom">${fmtNm(fb.d)} at ${Math.round(fb.b)}° ${IF.compass(fb.b)} from the boat</div>` : ''}
-      <div class="ptbtns"><button type="button" class="btn" data-a="go">🧭 Go to</button><button type="button" class="btn alt" data-a="save">⚑ Save</button>
-      <button type="button" class="btn alt" data-a="meas">📏 Measure</button><button type="button" class="btn alt" data-a="copy">Copy</button></div></div>`;
+      <div class="ptbtns"><button type="button" class="btn" data-a="go">🧭 Go to${pro() ? '' : ' 🔒'}</button><button type="button" class="btn alt" data-a="save">⚑ Save</button>
+      <button type="button" class="btn alt" data-a="meas">📏 Measure${pro() ? '' : ' 🔒'}</button><button type="button" class="btn alt" data-a="copy">Copy</button></div></div>`;
     const pop = L.popup({ closeButton: true, autoPan: true, maxWidth: 300, className: 'ptpop' }).setLatLng([lat, lon]).setContent(html).openOn(map);
     const el = pop.getElement(); if (!el) return;
     el.querySelectorAll('[data-a]').forEach(b => b.onclick = ev => {
@@ -1089,11 +1090,13 @@
       const a = b.dataset.a;
       if (a === 'go') startNav(lat, lon, name);
       if (a === 'save') markDialog(null, lat, lon, 'hotspot');
+      if (a === 'meas' && !OTA.requirePro('Go to & Measure')) return;
       if (a === 'meas') { S.measure = [[lat, lon]]; drawNav(); toast('📏 Tap points on the map', true); }
       if (a === 'copy') copyText(`${IF.fmtDDM(lat, lon)}  (${lat.toFixed(5)}, ${lon.toFixed(5)})`, 'Position copied');
     });
   }
   function startNav(lat, lon, name) {
+    if (!OTA.requirePro('Go to & Measure')) return;
     S.nav = { lat, lon, name: name || IF.fmtDDM(lat, lon), arrived: false };
     S.hudOpen = false;
     if (!S.gps.on) { S.follow = true; startGps(); }
@@ -1147,6 +1150,7 @@
   // ----------------------------------------------------------------- strikes
   function logStrike() {
     if (!S.trip) return;
+    if (!OTA.requirePro('The STRIKE button')) return;
     let p = S.gps.pos && Date.now() - S.gps.pos.t < 60000 ? S.gps.pos : null;
     const last = S.trip.pts[S.trip.pts.length - 1];
     if (!p && last && Date.now() - last[2] < 120000) p = { lat: last[0], lon: last[1], kn: last[3] || 0, hdg: null };
@@ -1321,6 +1325,7 @@
     return out;
   }
   function catchReportDialog(c) {
+    if (!OTA.requirePro('Catch conditions reports')) return;
     const r = c.rep, rows = [];
     let table = '';
     if (r && r.hours && r.hours.length) {
@@ -1408,7 +1413,7 @@
       const cs = myCatches();
       el.innerHTML = cs.length ? cs.map(c => `<div class="item"><h3>🐟 ${esc(c.species)}${c.kg ? ' · ' + c.kg + ' kg' : ''}</h3>
         <p>${IF.dateTimeLabel(c.t)}${c.where ? ' · ' + esc(c.where) : ''}${c.lure ? ' · ' + esc(c.lure) : ''}</p>
-        <div class="acts"><button class="ghost" data-rep="${c.id}">Conditions report</button><button class="ghost danger" data-del="${c.id}">Delete</button></div></div>`).join('')
+        <div class="acts"><button class="ghost" data-rep="${c.id}">Conditions report${pro() ? '' : ' 🔒'}</button><button class="ghost danger" data-del="${c.id}">Delete</button></div></div>`).join('')
         : '<p class="muted center pad">No catches yet. Log every fish. The app saves the time, spot, tide, moon, wind and sea temperature, so over time you can see what really works.</p>';
       el.querySelectorAll('[data-rep]').forEach(b => b.onclick = () => { const c = S.catches.find(x => x.id === b.dataset.rep); if (c) catchReportDialog(c); });
       el.querySelectorAll('[data-del]').forEach(b => b.onclick = () => confirmDlg('Delete this catch?', () => {

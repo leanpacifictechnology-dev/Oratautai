@@ -3,7 +3,7 @@
 Accounts stay **off** until Firebase is set up. Until then the app keeps working with everything unlocked.
 
 ## 1. Firebase project (about 20 minutes)
-1. Go to https://console.firebase.google.com and click **Add project**. Name it `oro-tautai` and leave Analytics off.
+1. Go to https://console.firebase.google.com and click **Add project**. Name it `ora-tautai` and leave Analytics off.
 2. Click **Upgrade → Blaze (pay as you go)**. This is needed for text codes and the payment functions. In Google Cloud billing, set a budget alert (for example US$10 a month).
 3. Go to **Build → Authentication → Get started → Sign-in method** and enable:
    - **Google** (choose your support email)

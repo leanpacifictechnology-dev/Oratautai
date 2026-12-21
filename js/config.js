@@ -18,7 +18,7 @@ window.OT_CONFIG = {
     },
     {
       id: 'pro', name: 'Pro', monthly: 9.99, yearly: 99, popular: true,
-      features: ['Everything in Free', '5-day forecast + past 5 days', 'Map plan: green troll zone & ranked FADs', 'Strike-zone alerts (vibrate + beep)', 'Cloud backup of marks & catches']
+      features: ['Everything in Free', '5-day forecast + past 5 days', 'Map plan: green troll zone & ranked FADs', 'Troll lines on current edges & temperature breaks', 'Water temperature & current layers', '⚡ One-tap STRIKE marks', '🧭 Go to & 📏 Measure', 'Conditions report for every catch', 'Strike-zone alerts (vibrate + beep)', 'Cloud backup of marks & catches']
     },
     {
       id: 'charter', name: 'Charter', monthly: 29.99, yearly: 299,

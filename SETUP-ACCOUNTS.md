@@ -9,7 +9,7 @@ Accounts stay **off** until Firebase is set up. Until then the app keeps working
    - **Google** (choose your support email)
    - **Phone**
 4. Still in Authentication, open **Settings**:
-   - **Authorized domains**: add `leanpacifictechnology-dev.github.io`
+   - **Authorized domains**: add `orotautai.com`, `www.orotautai.com` and `leanpacifictechnology-dev.github.io` (done 21 Dec 2026)
    - **SMS region policy**: choose **Allow** and pick Cook Islands, New Zealand, Australia (add others later). This blocks text-code fraud from other countries.
 5. Go to **Build → Firestore Database → Create database**. Set the location to **australia-southeast1 (Sydney)** and choose **Production mode**.
 6. Go to **Project settings (gear) → General → Your apps → Web (</>)**. Name it `Ora Tautai web` and copy the `firebaseConfig` block. Send it to Claude; it is safe to share.

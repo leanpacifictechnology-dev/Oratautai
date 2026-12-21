@@ -13,7 +13,7 @@ Everything you enter stays on your phone. The app keeps working offshore once it
 1. Use the GitHub repo `Oratautai` (it must be public for free Pages hosting) and upload all the files in this folder, including the `.github` folder.
 2. In the repo, go to **Settings → Pages → Source** and choose **GitHub Actions**.
 3. Open the **Actions** tab. "Publish Ora Tautai" runs for about a minute.
-4. Your app is now at `https://leanpacifictechnology-dev.github.io/Oratautai/`.
+4. Your app is now at `https://orotautai.com` (custom domain; DNS at DreamHost points to GitHub Pages). The old address `https://leanpacifictechnology-dev.github.io/Oratautai/` redirects there.
 
 ## Install on the phone
 Open the link in **Chrome**, then tap **⋮ → Add to Home screen / Install app**. Do this at home on Wi-Fi so the depth map and conditions download.

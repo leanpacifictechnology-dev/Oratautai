@@ -3,7 +3,9 @@ service cloud.firestore {
   match /databases/{db}/documents {
     function signedIn() { return request.auth != null; }
     function me(uid) { return signedIn() && request.auth.uid == uid; }
-    function isAdmin() { return signedIn() && request.auth.token.admin == true; }
+    // Owner IDs are filled in at deploy time from the ADMIN_EMAILS / ADMIN_PHONES secrets (kept out of this public file)
+    function isOwner() { return false /*OWNER_IDS*/; }
+    function isAdmin() { return signedIn() && (request.auth.token.admin == true || isOwner()); }
 
     match /users/{uid} {
       allow read: if me(uid) || isAdmin();

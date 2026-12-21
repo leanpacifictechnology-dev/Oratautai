@@ -31,6 +31,7 @@ window.OTA = (function () {
   /** Current plan: 'free' | 'pro' | 'charter'. */
   function plan() {
     if (!enabled) return 'charter';
+    if (A.user && A.admin) return 'charter';
     if (!CFG.plansLive && !demo) return A.user ? 'charter' : 'free';
     const e = A.ent;
     if (!A.user || !e) return 'free';
@@ -46,6 +47,20 @@ window.OTA = (function () {
   function requirePro(feature) {
     if (isPro()) return true;
     showPaywall(feature);
+    return false;
+  }
+
+  // Owner / default admin: matches a fingerprint of the verified email or the phone number
+  async function sha256(t) {
+    const b = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(t));
+    return [...new Uint8Array(b)].map(x => x.toString(16).padStart(2, '0')).join('');
+  }
+  async function isOwner(u) {
+    const list = CFG.adminHashes || []; if (!list.length || !window.crypto || !crypto.subtle) return false;
+    const ids = [];
+    if (u.email && u.emailVerified) ids.push('email:' + u.email.toLowerCase());
+    if (u.phoneNumber) ids.push('phone:' + u.phoneNumber);
+    for (const id of ids) { if (list.includes(await sha256(id))) return true; }
     return false;
   }
 
@@ -72,6 +87,7 @@ window.OTA = (function () {
         if (entUnsub) { entUnsub(); entUnsub = null; }
         if (u) {
           try { const tok = await u.getIdTokenResult(); A.admin = !!tok.claims.admin; } catch (e) { /* ignore */ }
+          if (!A.admin) A.admin = await isOwner(u);
           if (!A.admin) {
             try { const r = await fns.httpsCallable('checkAdmin')({}); if (r.data && r.data.admin) { await u.getIdToken(true); A.admin = true; } } catch (e) { /* offline */ }
           }
@@ -460,7 +476,7 @@ window.OTA = (function () {
             if (!s.value) return;
             const [pl, m] = s.value.split(':');
             try { await fns.httpsCallable('adminSetPlan')({ uid: s.dataset.uid, plan: pl, months: +m }); toast('Plan updated', true); showAdmin(); }
-            catch (e) { toast('Failed: ' + e.message); }
+            catch (e) { toast(/internal|not-found|unavailable/i.test(e.code || e.message) ? 'Changing plans works once the payment backend is deployed.' : 'Failed: ' + e.message); }
           });
         };
         draw('');

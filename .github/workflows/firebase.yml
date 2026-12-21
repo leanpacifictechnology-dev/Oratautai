@@ -29,6 +29,22 @@ jobs:
           BCI_API_KEY=${{ secrets.BCI_API_KEY }}
           BCI_GATEWAY_URL=${{ secrets.BCI_GATEWAY_URL }}
           EOF
+      - name: Put the owner admins into the security rules (from secrets)
+        env:
+          ADMIN_EMAILS: ${{ secrets.ADMIN_EMAILS }}
+          ADMIN_PHONES: ${{ secrets.ADMIN_PHONES }}
+        run: |
+          python3 - <<'PY'
+          import os
+          ids = []
+          for e in [x.strip().lower() for x in os.environ.get('ADMIN_EMAILS', '').split(',') if x.strip()]:
+              ids.append("(request.auth.token.get('email', '') == '%s' && request.auth.token.get('email_verified', false) == true)" % e)
+          for ph in [x.strip() for x in os.environ.get('ADMIN_PHONES', '').split(',') if x.strip()]:
+              ids.append("request.auth.token.get('phone_number', '') == '%s'" % ph)
+          s = open('firestore.rules').read()
+          s = s.replace('false /*OWNER_IDS*/', ' || '.join(ids) if ids else 'false')
+          open('firestore.rules', 'w').write(s)
+          PY
       - name: Sign in to Google Cloud
         uses: google-github-actions/auth@v2
         with:

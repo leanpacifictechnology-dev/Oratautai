@@ -16,6 +16,14 @@ window.OT_CONFIG = {
   // Pro/Free limits switch on once the Cloud Functions backend (trials, plans) is deployed.
   // Until then every signed-in user has full access.
   plansLive: false,
+  // Default administrators (owner): SHA-256 of "email:<address>" or "phone:<+number>".
+  // Stored as fingerprints so the owner's email and mobile are not in the public code.
+  // Admins always have every feature.
+  adminHashes: [
+    '626eb7491f6ca9e5f819fc26975106aec886048b886c678c71684d2e07b95d9c', // owner email
+    '9d3e94d736f92f752a7bb4eadd804fc9cb1d968e6b8933b2f91dccfa243f79b1', // business email
+    '876eaab2fbc4d8c755085fe158b9bb8846a300d47b3d75f6ddfb91035484a9c0'  // owner mobile
+  ],
   functionsRegion: 'australia-southeast1',
 
   // Payments are OFF until the Bank of the Cook Islands online payment application is complete.

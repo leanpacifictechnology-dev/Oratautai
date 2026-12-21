@@ -150,7 +150,7 @@ window.OTA = (function () {
       ${mode === 'signup' ? `<label class="check"><input type="checkbox" id="aTerms"> I agree to the <a href="legal/terms.html" target="_blank">Terms</a> and <a href="legal/privacy.html" target="_blank">Privacy Policy</a></label>
       <label class="check"><input type="checkbox" id="aNews" checked> Send me fishing tips and app news</label>` : ''}
       <div class="err" id="aErr"></div>
-      <div id="recaptcha"></div>
+      
       <button class="btn big" id="aSend">Text me a code</button>
       ${mode === 'signup' ? '<button class="ghost" id="aSwitch">I already have an account</button>' : '<button class="ghost" id="aSwitch">Create a new account</button>'}`, el => {
       el.querySelector('#aSwitch').onclick = () => showPhone(mode === 'signup' ? 'login' : 'signup');
@@ -169,9 +169,7 @@ window.OTA = (function () {
         if (raw.length < 5) { err.textContent = 'Please enter your mobile number.'; return; }
         const btn = el.querySelector('#aSend'); btn.disabled = true; btn.textContent = 'Sending…';
         try {
-          if (A.verifier) { try { A.verifier.clear(); } catch (e) { /* ignore */ } }
-          A.verifier = new firebase.auth.RecaptchaVerifier('recaptcha', { size: 'invisible' });
-          A.confirm = await auth.signInWithPhoneNumber(phone, A.verifier);
+          A.confirm = await auth.signInWithPhoneNumber(phone, freshVerifier());
           A.pendingReg = reg; A.pendingPhone = phone;
           showCode(phone);
         } catch (e) {
@@ -181,8 +179,23 @@ window.OTA = (function () {
       };
     }, { sticky: true });
   }
+  // A brand-new invisible security check (reCAPTCHA) for every attempt: Google refuses to reuse one,
+  // which caused "reCAPTCHA has already been rendered in this element" on a second try.
+  let rcN = 0;
+  function freshVerifier() {
+    if (A.verifier) { try { A.verifier.clear(); } catch (e) { /* ignore */ } A.verifier = null; }
+    document.querySelectorAll('.rc-host').forEach(n => n.remove());
+    const host = document.createElement('div');
+    host.className = 'rc-host'; host.id = 'rc-' + (++rcN);
+    document.body.appendChild(host);
+    A.verifier = new firebase.auth.RecaptchaVerifier(host.id, { size: 'invisible' });
+    return A.verifier;
+  }
   function friendlyAuthError(e) {
     const c = (e && e.code) || '';
+    if (c.includes('captcha-check-failed') || c.includes('invalid-app-credential')) return 'The security check failed. Please reload the page and try again. (' + c + ')';
+    if (c.includes('operation-not-allowed')) return 'Text-code sign-in is not available for this number\'s country yet. (' + c + ')';
+    if (c.includes('billing-not-enabled')) return 'Text codes are not switched on yet. Please sign in with Google for now. (' + c + ')';
     if (c.includes('invalid-phone')) return 'That phone number doesn\'t look right. Check the country code and number.';
     if (c.includes('too-many-requests')) return 'Too many attempts. Please wait a few minutes and try again.';
     if (c.includes('invalid-verification-code')) return 'That code is not right. Check the text and try again.';
@@ -256,7 +269,7 @@ window.OTA = (function () {
       <div id="pCodeRow" class="hidden"><label class="f">6-digit code we texted you</label><input type="text" id="pCode" class="codein" inputmode="numeric" autocomplete="one-time-code" maxlength="6"></div>` : ''}
       <label class="check"><input type="checkbox" id="pTerms"> I agree to the <a href="legal/terms.html" target="_blank">Terms</a> and <a href="legal/privacy.html" target="_blank">Privacy Policy</a></label>
       <label class="check"><input type="checkbox" id="pNews" checked> Send me fishing tips and app news</label>
-      <div class="err" id="pErr"></div><div id="recaptcha2"></div>
+      <div class="err" id="pErr"></div>
       <button class="btn big" id="pOk">${needPhone ? 'Text me a code' : 'Save'}</button>
       <button class="ghost" id="pCancel">Cancel and log out</button>`, el => {
       const err = el.querySelector('#pErr'), btn = el.querySelector('#pOk');
@@ -280,10 +293,8 @@ window.OTA = (function () {
           if (stage === 'phone') {
             const raw = el.querySelector('#pPhone').value.replace(/[^\d]/g, '').replace(/^0+/, '');
             if (raw.length < 5) { err.textContent = 'Please enter your mobile number.'; btn.disabled = false; return; }
-            if (A.verifier) { try { A.verifier.clear(); } catch (e) { /* ignore */ } }
-            A.verifier = new firebase.auth.RecaptchaVerifier('recaptcha2', { size: 'invisible' });
             btn.textContent = 'Sending…';
-            confirmRes = await A.user.linkWithPhoneNumber(el.querySelector('#pCc').value + raw, A.verifier);
+            confirmRes = await A.user.linkWithPhoneNumber(el.querySelector('#pCc').value + raw, freshVerifier());
             el.querySelector('#pCodeRow').classList.remove('hidden'); el.querySelector('#pCode').focus();
             stage = 'code'; btn.textContent = 'Verify and finish';
           } else if (stage === 'code') {

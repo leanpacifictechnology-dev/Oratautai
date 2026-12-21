@@ -527,20 +527,27 @@
       });
     });
   }
+  // red FAD float (buoy) icon
+  const BUOY = '<svg viewBox="0 0 30 34" width="30" height="34"><line x1="15" y1="2" x2="15" y2="14" stroke="#111" stroke-width="2"/><path d="M15 3 L23 6 L15 9 Z" fill="#dc2626" stroke="#fff" stroke-width=".8"/><ellipse cx="15" cy="31" rx="10" ry="2.2" fill="#0003"/><path d="M6 20 Q6 12 15 12 Q24 12 24 20 L22 28 Q15 31 8 28 Z" fill="#dc2626" stroke="#fff" stroke-width="1.8"/><path d="M6.6 21 Q15 24 23.4 21 L23 23.5 Q15 26.5 7 23.5 Z" fill="#fff"/></svg>';
   function renderMap() {
     if (!map) return;
     markLayer.clearLayers();
     const pl = plan();
     const rank = new Map(); if (pl && pro()) pl.rec.ranked.forEach((p, i) => rank.set(p.m.id, i + 1));
+    const LY = S.settings.layers || {}, names = !!LY.names;
     myMarks().forEach(m => {
-      const col = MCOL[m.type] || '#333', inZ = S.zones.has(m.id);
-      L.circle([m.lat, m.lon], { radius: m.radius, color: col, weight: 2, fillColor: col, fillOpacity: inZ ? 0.4 : 0.15 })
+      const col = MCOL[m.type] || '#333', inZ = S.zones.has(m.id), fad = m.type === 'fad';
+      // zone circle only with names on, or while the boat is inside it
+      if (names || inZ) L.circle([m.lat, m.lon], { radius: m.radius, color: fad ? '#dc2626' : col, weight: 2, fillColor: fad ? '#dc2626' : col, fillOpacity: inZ ? 0.35 : 0.1, interactive: false }).addTo(markLayer);
+      const badge = names && rank.has(m.id) ? `<b class="rank r${rank.get(m.id)}">${rank.get(m.id)}</b>` : '';
+      const icon = fad ? `<div class="buoy">${BUOY}${badge}</div>` : `<div class="mkdot">${badge || `<i style="background:${col}"></i>`}</div>`;
+      L.marker([m.lat, m.lon], { icon: L.divIcon({ className: '', iconSize: [30, 34], iconAnchor: [15, 28], html: icon }) })
         .on('click', () => markDialog(m)).addTo(markLayer);
-      L.marker([m.lat, m.lon], { icon: L.divIcon({ className: '', iconSize: [140, 40], iconAnchor: [70, 10], html: `<div class="mk">${rank.has(m.id) ? `<b class="rank r${rank.get(m.id)}">${rank.get(m.id)}</b>` : `<i style="background:${col}"></i>`}<span>${esc(m.name)}</span></div>` }) })
-        .on('click', () => markDialog(m)).addTo(markLayer);
+      if (names) L.marker([m.lat, m.lon], { interactive: false, icon: L.divIcon({ className: '', iconSize: [140, 18], iconAnchor: [70, -8], html: `<div class="mkname">${esc(m.name)}</div>` }) }).addTo(markLayer);
     });
     catchLayer.clearLayers();
-    myCatches().filter(c => c.lat != null).forEach(c => {
+    // catches: this trip and the trip being viewed; the rest only with "Past catches" on
+    myCatches().filter(c => c.lat != null && (LY.catches || (S.trip && c.tripId === S.trip.id) || (S.viewTrip && c.tripId === S.viewTrip.id))).forEach(c => {
       L.marker([c.lat, c.lon], { icon: L.divIcon({ className: '', iconSize: [24, 24], html: '<div class="fishmk">🐟</div>' }) })
         .on('click', () => toast(`${c.species}${c.kg ? ' ' + c.kg + ' kg' : ''} · ${IF.dateTimeLabel(c.t)}`)).addTo(catchLayer);
     });
@@ -788,6 +795,8 @@
     const Ls = S.settings.layers || (S.settings.layers = { edges: false, arrows: false, sst: false, depth: true });
     openDlg(`<h2>Map layers</h2>
       <label class="toggle big"><span><b>🎣 Troll zone</b><br><span class="muted small">The day's best stretch of the wahoo wall (sheltered side) in green, with a "Troll here" marker, plus green troll lines offshore along current edges and temperature breaks.</span></span><input type="checkbox" id="lyTroll" ${trollOn() ? 'checked' : ''}></label>
+      <label class="toggle big"><span><b>Names &amp; zones</b><br><span class="muted small">Show the names and strike-zone circles of your FADs and marks. Off = icons only; tap an icon to see it.</span></span><input type="checkbox" id="lyNames" ${(S.settings.layers || {}).names ? 'checked' : ''}></label>
+      <label class="toggle big"><span><b>🐟 Past catches</b><br><span class="muted small">Every catch with a position. This trip's catches always show.</span></span><input type="checkbox" id="lyCatches" ${(S.settings.layers || {}).catches ? 'checked' : ''}></label>
       <label class="toggle big"><span><b>⚡ Past strikes</b><br><span class="muted small">Strikes from the last 30 days, to show where the bites cluster. This trip's strikes always show.</span></span><input type="checkbox" id="lyStrikes" ${(S.settings.layers || {}).strikes ? 'checked' : ''}></label>
       <label class="toggle big"><span><b>Depth lines</b><br><span class="muted small">Contour lines with the depth in metres. Your wahoo wall (${S.settings.wahooMin} and ${S.settings.wahooMax} m) is orange.</span></span><input type="checkbox" id="lyDepth" ${depthOn() ? 'checked' : ''}></label>
       <p class="muted small">Ocean currents and water temperature from the forecast model, for the day and time shown on the map plan.</p>
@@ -796,9 +805,11 @@
       <label class="toggle big"><span><b>Water temperature</b><br><span class="muted small">Blue is cooler water, red is warmer.</span></span><input type="checkbox" id="lySst" ${Ls.sst ? 'checked' : ''}></label>
       <div class="dlgacts"><button type="button" class="btn alt" id="lyRefresh">Refresh data</button><button type="button" class="btn" id="lyOk">Done</button></div>`, () => {
       const apply = () => {
-        const want = { edges: $('lyEdges').checked, arrows: $('lyArrows').checked, sst: $('lySst').checked, depth: $('lyDepth').checked, strikes: $('lyStrikes').checked };
+        const want = { edges: $('lyEdges').checked, arrows: $('lyArrows').checked, sst: $('lySst').checked, depth: $('lyDepth').checked, strikes: $('lyStrikes').checked, names: $('lyNames').checked, catches: $('lyCatches').checked };
         want.troll = $('lyTroll').checked;
-        if (!!want.strikes !== !!Ls.strikes) { S.settings.layers = Object.assign({}, S.settings.layers, { strikes: want.strikes }); saveSettings(); renderMap(); }
+        if (!!want.strikes !== !!Ls.strikes || !!want.names !== !!Ls.names || !!want.catches !== !!Ls.catches) {
+          S.settings.layers = Object.assign({}, S.settings.layers, { strikes: want.strikes, names: want.names, catches: want.catches }); saveSettings(); renderMap();
+        }
         if (want.depth !== depthOn()) { S.settings.layers = Object.assign({}, S.settings.layers, { depth: want.depth }); saveSettings(); drawContours(); }
         if (want.troll !== trollOn()) {
           if (want.troll && !OTA.isPro()) { closeDlg(); OTA.requirePro('The troll zone'); return; }
@@ -809,7 +820,7 @@
         S.settings.layers = Object.assign({}, S.settings.layers, want); saveSettings(); drawOcean();
         if (!was && layersOn() && map && map.getZoom() > 10) { S.follow = false; map.setView([R().clat, R().clon], 10); }
       };
-      ['lyTroll', 'lyStrikes', 'lyEdges', 'lyArrows', 'lySst', 'lyDepth'].forEach(id => { $(id).onchange = apply; });
+      ['lyTroll', 'lyNames', 'lyCatches', 'lyStrikes', 'lyEdges', 'lyArrows', 'lySst', 'lyDepth'].forEach(id => { $(id).onchange = apply; });
       $('lyRefresh').onclick = () => { loadOcean(true); closeDlg(); };
       $('lyOk').onclick = closeDlg;
     });

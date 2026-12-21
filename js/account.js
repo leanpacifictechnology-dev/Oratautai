@@ -307,10 +307,16 @@ window.OTA = (function () {
           } else { await save(); }
         } catch (e) {
           const c = e.code || '';
-          err.textContent = c.includes('credential-already-in-use') || c.includes('provider-already-linked')
-            ? 'That number is already used by another Ora Tautai account. Log in with your number instead, or use a different number.'
-            : friendlyAuthError(e);
-          btn.textContent = stage === 'phone' ? 'Text me a code' : stage === 'code' ? 'Verify and finish' : 'Save';
+          if (c.includes('billing-not-enabled') || c.includes('quota-exceeded')) {
+            // text codes not available yet (Firebase billing off): let Google users finish now and add the mobile later
+            err.textContent = 'Text codes aren\'t switched on yet. You can finish now without verifying your mobile and add it later.';
+            stage = 'save';
+          } else {
+            err.textContent = c.includes('credential-already-in-use') || c.includes('provider-already-linked')
+              ? 'That number is already used by another Ora Tautai account. Log in with your number instead, or use a different number.'
+              : friendlyAuthError(e);
+          }
+          btn.textContent = stage === 'phone' ? 'Text me a code' : stage === 'code' ? 'Verify and finish' : 'Finish without mobile for now';
         }
         btn.disabled = false;
       };

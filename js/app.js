@@ -528,7 +528,8 @@
     });
   }
   // red FAD float (buoy) icon
-  const BUOY = '<svg viewBox="0 0 30 34" width="30" height="34"><line x1="15" y1="2" x2="15" y2="14" stroke="#111" stroke-width="2"/><path d="M15 3 L23 6 L15 9 Z" fill="#dc2626" stroke="#fff" stroke-width=".8"/><ellipse cx="15" cy="31" rx="10" ry="2.2" fill="#0003"/><path d="M6 20 Q6 12 15 12 Q24 12 24 20 L22 28 Q15 31 8 28 Z" fill="#dc2626" stroke="#fff" stroke-width="1.8"/><path d="M6.6 21 Q15 24 23.4 21 L23 23.5 Q15 26.5 7 23.5 Z" fill="#fff"/></svg>';
+  // small red flag for FADs
+  const BUOY = '<svg viewBox="0 0 20 24" width="20" height="24"><ellipse cx="5" cy="22.5" rx="4" ry="1.2" fill="#0004"/><line x1="5" y1="2" x2="5" y2="22.5" stroke="#111" stroke-width="2" stroke-linecap="round"/><path d="M6 2.5 L18 6.5 L6 10.5 Z" fill="#dc2626" stroke="#fff" stroke-width="1.2" stroke-linejoin="round"/></svg>';
   function renderMap() {
     if (!map) return;
     markLayer.clearLayers();
@@ -541,7 +542,7 @@
       if (names || inZ) L.circle([m.lat, m.lon], { radius: m.radius, color: fad ? '#dc2626' : col, weight: 2, fillColor: fad ? '#dc2626' : col, fillOpacity: inZ ? 0.35 : 0.1, interactive: false }).addTo(markLayer);
       const badge = names && rank.has(m.id) ? `<b class="rank r${rank.get(m.id)}">${rank.get(m.id)}</b>` : '';
       const icon = fad ? `<div class="buoy">${BUOY}${badge}</div>` : `<div class="mkdot">${badge || `<i style="background:${col}"></i>`}</div>`;
-      L.marker([m.lat, m.lon], { icon: L.divIcon({ className: '', iconSize: [30, 34], iconAnchor: [15, 28], html: icon }) })
+      L.marker([m.lat, m.lon], { icon: L.divIcon({ className: '', iconSize: fad ? [20, 24] : [30, 34], iconAnchor: fad ? [5, 23] : [15, 28], html: icon }) })
         .on('click', () => markDialog(m)).addTo(markLayer);
       if (names) L.marker([m.lat, m.lon], { interactive: false, icon: L.divIcon({ className: '', iconSize: [140, 18], iconAnchor: [70, -8], html: `<div class="mkname">${esc(m.name)}</div>` }) }).addTo(markLayer);
     });

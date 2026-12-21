@@ -324,8 +324,9 @@ path.pulse{animation:pulse 1.2s ease-in-out infinite}
 .reptab tr:first-child th{background:var(--ocean);color:#fff;text-align:center}
 .reptab td{text-align:center}
 
-.buoy{position:relative;width:30px;height:34px;filter:drop-shadow(0 1px 2px #0007)}
+.buoy{position:relative;width:20px;height:24px;filter:drop-shadow(0 0 1.5px #fff) drop-shadow(0 1px 1px #0006)}
 .buoy .rank,.mkdot .rank{position:absolute;top:-6px;right:-8px;transform:scale(.8)}
+.buoy .rank{top:10px;right:-18px}
 .mkdot{position:relative;width:30px;height:34px;display:flex;align-items:flex-end;justify-content:center;padding-bottom:6px}
 .mkdot i{width:14px;height:14px;border-radius:50%;border:3px solid #fff;box-shadow:0 0 3px #000}
 .mkname{background:#ffffffe6;font-size:11px;font-weight:800;padding:0 5px;border-radius:4px;white-space:nowrap;width:max-content;margin:auto;color:#111}

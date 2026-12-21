@@ -122,7 +122,7 @@ table.hrs tr.nowrow td{background:#fff6c7}
 .btn.alt{background:#e3f3fa;color:var(--sea)}
 .btn.red{background:var(--warn)}
 label.f{display:block;margin:10px 0 4px;font-weight:700;font-size:14px}
-input[type=text],input[type=number],input[type=password],select,textarea{width:100%;padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:#fff;font-size:16px;color:var(--ink)}
+input[type=text],input[type=number],input[type=password],input[type=datetime-local],select,textarea{width:100%;padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:#fff;font-size:16px;color:var(--ink)}
 .range2{display:flex;gap:8px;align-items:center}
 .range2 input{width:90px}
 .toggle{display:flex;justify-content:space-between;align-items:center;padding:10px 0;font-weight:600}
@@ -313,3 +313,5 @@ path.pulse{animation:pulse 1.2s ease-in-out infinite}
 .hud>.chip{display:flex;width:max-content;max-width:100%}
 .navtgt{width:28px;height:28px;border-radius:50%;border:4px solid #c026d3;background:#fff8;box-shadow:0 0 0 3px #fff}
 .measlbl{background:#111827;color:#fff;font-size:12px;font-weight:800;border-radius:8px;padding:2px 6px;text-align:center;white-space:nowrap;width:max-content;margin:auto}
+
+.row2{display:grid;grid-template-columns:1fr 1fr;gap:10px}

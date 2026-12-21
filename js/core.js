@@ -12,6 +12,8 @@
   const REGIONS = [
     {
       id: 'rarotonga', name: 'Rarotonga', tz: 'Pacific/Rarotonga', offset: -36000,
+      // known FADs, added to everyone's map once (they can edit or delete them)
+      fads: [{ id: 'fad-raro-rarotongan', name: 'Rarotongan FAD', lat: -21.28, lon: -159.86 }],
       clat: -21.235, clon: -159.778,          // island centre (sun/moon + leeward maths)
       mlat: -21.18, mlon: -159.84,            // offshore point for sea temp, current, swell, tide
       latMin: -21.40, latMax: -21.06, lonMin: -160.00, lonMax: -159.56,  // depth-map box

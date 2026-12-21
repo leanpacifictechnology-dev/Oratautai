@@ -66,6 +66,20 @@
   const myTrips = () => S.trips.filter(t => t.regionId === R().id);
   const saveSettings = () => ls.set('if_settings', S.settings);
   const saveMarks = () => ls.set('if_marks', S.marks);
+  // add the region's known FADs once; a deleted one stays deleted
+  (function seedFads() {
+    const done = new Set(ls.get('if_seeded', []));
+    let changed = false;
+    IF.REGIONS.forEach(r => (r.fads || []).forEach(f => {
+      if (done.has(f.id)) return;
+      done.add(f.id);
+      if (S.marks.some(m => m.regionId === r.id && IF.distM(m.lat, m.lon, f.lat, f.lon) < 300)) return;
+      S.marks.push({ id: f.id, regionId: r.id, type: 'fad', name: f.name, lat: f.lat, lon: f.lon, radius: S.settings.defaultRadius || 500, notes: '' });
+      changed = true;
+    }));
+    ls.set('if_seeded', [...done]);
+    if (changed) saveMarks();
+  })();
   const saveCatches = () => ls.set('if_catches', S.catches);
   const saveStrikes = () => ls.set('if_strikes', S.strikes);
   const saveTrips = () => ls.set('if_trips', S.trips);
@@ -1252,23 +1266,40 @@
     const lures = [...new Set(S.catches.map(c => c.lure).filter(Boolean))].slice(0, 20);
     openDlg(`<h2>Log a catch</h2>
       <div class="seg" id="cs">${IF.SPECIES.map((x, i) => `<button type="button" data-s="${esc(x)}" class="${i ? '' : 'on'}">${esc(x)}</button>`).join('')}</div>
-      <label class="f">Weight (kg, optional)</label><input type="number" id="cKg" inputmode="decimal" step="0.1">
+      <div class="row2"><div><label class="f">How many</label><input type="number" id="cN" value="1" min="1" max="50" inputmode="numeric"></div>
+      <div><label class="f">Weight each (kg)</label><input type="number" id="cKg" inputmode="decimal" step="0.1" placeholder="optional"></div></div>
+      <label class="f">When</label><input type="datetime-local" id="cWhen" value="${new Date(at ? at.t : now()).toISOString().slice(0, 16)}">
+      <label class="f">Where</label><select id="cWhere">
+        ${at ? '<option value="strike" selected>The strike position</option>' : ''}
+        ${!at && S.gps.pos ? '<option value="gps" selected>Here (GPS now)</option>' : ''}
+        ${myMarks().map(m => `<option value="m:${esc(m.id)}">${esc(m.name)}</option>`).join('')}
+        <option value="none" ${!at && !S.gps.pos ? 'selected' : ''}>Not recorded</option></select>
       <label class="f">Lure / bait</label><input type="text" id="cLure" list="lureList" placeholder="e.g. blue & silver skirt">
       <datalist id="lureList">${lures.map(l => `<option value="${esc(l)}">`).join('')}</datalist>
       <label class="f">Notes</label><input type="text" id="cNotes" placeholder="birds, speed, depth…">
-      <label class="toggle">${at ? 'Save the strike position' : 'Save GPS position'} ${hasGps ? '' : '<span class="muted small">(GPS off)</span>'}<input type="checkbox" id="cGps" ${hasGps ? 'checked' : 'disabled'}></label>
       <div class="dlgacts"><button type="button" class="btn alt" id="cCancel">Cancel</button><button type="button" class="btn" id="cSave">Save catch</button></div>`, f => {
       f.querySelectorAll('#cs button').forEach(b => b.onclick = () => { sp = b.dataset.s; f.querySelectorAll('#cs button').forEach(x => x.classList.toggle('on', x === b)); });
       $('cCancel').onclick = closeDlg;
       $('cSave').onclick = () => {
-        const t = at ? at.t : now(), g = $('cGps').checked && (at || S.gps.pos);
-        const kg = parseFloat($('cKg').value);
-        S.catches.unshift({
-          id: newId('catch'), regionId: R().id, species: sp, kg: isNaN(kg) ? null : kg,
-          lure: $('cLure').value.trim(), notes: $('cNotes').value.trim(), t,
-          lat: g ? g.lat : null, lon: g ? g.lon : null, tripId: at ? at.tripId : S.trip ? S.trip.id : null, strikeId: at ? at.id : undefined, cond: snapshot(t)
-        });
-        saveCatches(); if (!SIM) OTA.pushItem('catches', S.catches[0]); closeDlg(); refreshAll(); toast(sp + ' logged', true);
+        const w = $('cWhen').value, tw = w ? Date.parse(w + ':00Z') : NaN;
+        const t = isNaN(tw) ? (at ? at.t : now()) : tw;
+        const wh = $('cWhere').value;
+        let g = null, where = '';
+        if (wh === 'strike' && at) g = at;
+        else if (wh === 'gps' && S.gps.pos) g = S.gps.pos;
+        else if (wh.startsWith('m:')) { const m = S.marks.find(x => x.id === wh.slice(2)); if (m) { g = m; where = m.name; } }
+        const kg = parseFloat($('cKg').value), n = Math.max(1, Math.min(50, parseInt($('cN').value, 10) || 1));
+        const inTrip = S.trip && t >= S.trip.start;
+        const cond = snapshot(t);
+        for (let i = 0; i < n; i++) {
+          S.catches.unshift({
+            id: newId('catch'), regionId: R().id, species: sp, kg: isNaN(kg) ? null : kg,
+            lure: $('cLure').value.trim(), notes: $('cNotes').value.trim(), t, where: where || undefined,
+            lat: g ? g.lat : null, lon: g ? g.lon : null, tripId: at ? at.tripId : inTrip ? S.trip.id : null, strikeId: at ? at.id : undefined, cond
+          });
+          if (!SIM) OTA.pushItem('catches', S.catches[0]);
+        }
+        saveCatches(); closeDlg(); refreshAll(); toast(`${n > 1 ? n + ' × ' : ''}${sp} logged`, true);
       };
     });
   }
@@ -1283,7 +1314,7 @@
     if (S.logTab === 'catches') {
       const cs = myCatches();
       el.innerHTML = cs.length ? cs.map(c => `<div class="item"><h3>🐟 ${esc(c.species)}${c.kg ? ' · ' + c.kg + ' kg' : ''}</h3>
-        <p>${IF.dateTimeLabel(c.t)}${c.lure ? ' · ' + esc(c.lure) : ''}</p>
+        <p>${IF.dateTimeLabel(c.t)}${c.where ? ' · ' + esc(c.where) : ''}${c.lure ? ' · ' + esc(c.lure) : ''}</p>
         <details><summary>Conditions</summary>${Object.entries(c.cond || {}).map(([k, v]) => `<div>${esc(k)}: <b>${esc(v)}</b></div>`).join('')}
         ${c.lat != null ? `<div>Position: <b>${IF.fmtLat(c.lat)}, ${IF.fmtLon(c.lon)}</b></div>` : ''}${c.notes ? `<div>Notes: ${esc(c.notes)}</div>` : ''}</details>
         <div class="acts"><button class="ghost danger" data-del="${c.id}">Delete</button></div></div>`).join('')

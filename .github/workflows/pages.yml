@@ -27,11 +27,17 @@ jobs:
         continue-on-error: true
         run: |
           mkdir -p data
-          curl -sf --max-time 120 -o data/bathy_rarotonga.json \
-            'https://coastwatch.pfeg.noaa.gov/erddap/griddap/srtm15plus.json?z%5B(-21.4000):1:(-21.0600)%5D%5B(-160.0000):1:(-159.5600)%5D' \
-          || rm -f data/bathy_rarotonga.json
+          Q='srtm15plus.json?z%5B(-21.4000):1:(-21.0600)%5D%5B(-160.0000):1:(-159.5600)%5D'
+          Q2='srtm15plus.json?z%5B(-21.0600):1:(-21.4000)%5D%5B(-160.0000):1:(-159.5600)%5D'
+          for host in https://coastwatch.pfeg.noaa.gov/erddap/griddap https://upwell.pfeg.noaa.gov/erddap/griddap https://coastwatch.noaa.gov/erddap/griddap; do
+            for q in "$Q" "$Q2"; do
+              code=$(curl -sS --retry 3 --retry-delay 5 --max-time 120 -A "OraTautai/1.0 (+https://orotautai.com)" -o data/bathy_rarotonga.json -w '%{http_code}' "$host/$q" || echo fail)
+              echo "$host $q -> $code"
+              if [ "$code" = "200" ] && grep -q '"rows"' data/bathy_rarotonga.json; then break 2; fi
+              rm -f data/bathy_rarotonga.json
+            done
+          done
           ls -la data
-
       - name: Remove server files from the web site
         run: rm -rf functions firestore.rules firebase.json
       - uses: actions/configure-pages@v5

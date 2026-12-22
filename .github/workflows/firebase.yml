@@ -16,7 +16,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: '22'
       - name: Install function packages
         run: npm ci --prefix functions
       - name: Write function settings (kept out of the public repo)
@@ -74,4 +74,4 @@ jobs:
           open(os.environ['GITHUB_ENV'], 'a').write('GOOGLE_APPLICATION_CREDENTIALS=' + path + '\n')
           PY
       - name: Deploy functions and security rules
-        run: npx --yes firebase-tools@13 deploy --only functions,firestore:rules --project "${{ vars.FIREBASE_PROJECT_ID }}" --non-interactive --force
+        run: npx --yes firebase-tools@16 deploy --only functions,firestore:rules --project "${{ vars.FIREBASE_PROJECT_ID }}" --non-interactive --force

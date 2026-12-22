@@ -25,7 +25,12 @@
   function fire(){ subs.forEach(f=>f()); }
   const user = (uid, phone, email, name)=>({uid, phoneNumber:phone||null, email:email||null, displayName:name||null,
     getIdTokenResult: async()=>({claims:{admin: localStorage.getItem('__admin')==='1'}}), reload: async()=>{},
-    linkWithPhoneNumber: async(ph)=>({confirm: async(c)=>{ if(c!=='123456') throw {code:'auth/invalid-verification-code'}; cur.phoneNumber=ph; return {user:cur}; }}) });
+    get providerData(){ return [this.email?{providerId:'google.com'}:null, this.phoneNumber?{providerId:'phone'}:null].filter(Boolean); },
+    updatePhoneNumber: async(cred)=>{ if(cred.code!=='123456') throw {code:'auth/invalid-verification-code'}; cur.phoneNumber=pendingPhone[cred.vid]; setUser(cur); },
+    linkWithPhoneNumber: async(ph)=>({confirm: async(c)=>{ if(c!=='123456') throw {code:'auth/invalid-verification-code'}; cur.phoneNumber=ph; setUser(cur); return {user:cur}; }}) });
+  const pendingPhone = {};
+  function PhoneAuthProvider(){ this.verifyPhoneNumber = async(ph)=>{ const vid='v'+Math.random().toString(36).slice(2); pendingPhone[vid]=ph; return vid; }; }
+  PhoneAuthProvider.credential = (vid, code)=>({vid, code});
   function setUser(u){ cur=u; localStorage.setItem('__user', JSON.stringify(u?{uid:u.uid,phoneNumber:u.phoneNumber,email:u.email,displayName:u.displayName}:null)); authSubs.forEach(f=>f(u)); }
   const authObj = {
     get currentUser(){ return cur; },
@@ -39,7 +44,7 @@
   function GoogleAuthProvider(){ this.setCustomParameters=()=>{}; }
   const fsFn = ()=>({collection: colApi, batch:()=>{const ops=[];return {set:(r,d)=>ops.push(()=>r.set(d)), delete:(r)=>ops.push(()=>r.delete()), commit: async()=>{for(const o of ops) await o();}};}, enablePersistence: ()=>Promise.resolve()});
   fsFn.FieldValue={serverTimestamp:()=>({__sv:1})};
-  const authFn=()=>authObj; authFn.RecaptchaVerifier=RecaptchaVerifier; authFn.GoogleAuthProvider=GoogleAuthProvider;
+  const authFn=()=>authObj; authFn.RecaptchaVerifier=RecaptchaVerifier; authFn.GoogleAuthProvider=GoogleAuthProvider; authFn.PhoneAuthProvider=PhoneAuthProvider;
   window.firebase = { __mock:true, initializeApp(){}, auth: authFn, firestore: fsFn,
     app: ()=>({functions:()=>({httpsCallable: name=>async(data)=>{
       if(name==='createCheckout'){ const P=(window.OT_CONFIG.plans||[]).find(x=>x.id===data.plan)||{name:'Pro',monthly:9.99,yearly:99}; const ref='OT-'+Math.random().toString(36).slice(2,8).toUpperCase(); const prof=store['users/'+cur.uid]||{};

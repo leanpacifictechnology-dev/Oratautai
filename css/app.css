@@ -349,3 +349,12 @@ body.gated #nav,body.gated #top{visibility:hidden}
 .gate-list .gico{width:40px;height:40px;flex:none;color:#f6c453}
 .gate-list b{display:block;font-size:16px;letter-spacing:.2px}
 .gate-list span{display:block;font-size:14.5px;line-height:1.35;color:#d7e9f7}
+
+/* account: your details */
+.drow{display:flex;justify-content:space-between;gap:12px;padding:7px 0;border-bottom:1px solid var(--line);font-size:14px}
+.drow:last-of-type{border-bottom:0}
+.drow .dl{color:var(--muted);flex:0 0 auto}
+.drow>span:last-child{text-align:right;word-break:break-word}
+.vbadge{display:inline-block;margin-left:6px;padding:1px 7px;border-radius:9px;font-size:11px;background:#1f7a4d;color:#fff}
+.dacts{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
+.dacts .btn{flex:1 1 140px}

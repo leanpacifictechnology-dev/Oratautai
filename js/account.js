@@ -323,6 +323,98 @@ window.OTA = (function () {
     }, { sticky: true });
   }
 
+  // -------------------------------------------------------- manage account
+  function signInMethods() {
+    const ids = ((A.user && A.user.providerData) || []).map(x => x && x.providerId);
+    const out = [];
+    if (ids.includes('google.com')) out.push('Google');
+    if (ids.includes('phone') || (A.user && A.user.phoneNumber)) out.push('Mobile text code');
+    return out;
+  }
+
+  /** Edit name, email and news preference. */
+  function showEditDetails() {
+    const p = A.profile || {};
+    sheet(`<h2>Edit your details</h2>
+      <label class="f">Full name</label><input type="text" id="eName" autocomplete="name" value="${esc(p.name || A.user.displayName || '')}">
+      <label class="f">Email (for receipts)</label><input type="email" id="eEmail" autocomplete="email" value="${esc(p.email || A.user.email || '')}">
+      <label class="check"><input type="checkbox" id="eNews" ${p.marketing === false ? '' : 'checked'}> Send me fishing tips and app news</label>
+      <div class="err" id="eErr"></div>
+      <div class="dlgacts"><button class="btn alt" id="eNo">Cancel</button><button class="btn" id="eOk">Save</button></div>`, el => {
+      el.querySelector('#eNo').onclick = closeSheet;
+      el.querySelector('#eOk').onclick = async () => {
+        const err = el.querySelector('#eErr'), name = el.querySelector('#eName').value.trim(), email = el.querySelector('#eEmail').value.trim();
+        if (name.length < 2 || name.length > 99) { err.textContent = 'Please enter your name.'; return; }
+        if (!/^\S+@\S+\.\S+$/.test(email)) { err.textContent = 'Please enter a valid email.'; return; }
+        try {
+          const ref = db.collection('users').doc(A.user.uid);
+          await ref.set({ name, email, marketing: el.querySelector('#eNews').checked, phone: A.user.phoneNumber || null,
+            updatedAt: firebase.firestore.FieldValue.serverTimestamp() }, { merge: true });
+          A.profile = (await ref.get()).data(); closeSheet(); emit(); toast('Details saved', true);
+        } catch (e) { err.textContent = 'Could not save. Check your connection and try again.'; }
+      };
+    });
+  }
+
+  /** Add a mobile (link) or change it (update), always confirmed by a text code. */
+  function showMobile() {
+    const has = !!A.user.phoneNumber;
+    sheet(`<h2>${has ? 'Change your mobile' : 'Add your mobile'}</h2>
+      <p class="muted">${has ? 'Your current number is <b>' + esc(A.user.phoneNumber) + '</b>. ' : ''}We'll text a 6-digit code to confirm the ${has ? 'new ' : ''}number. You can then log in with it too.</p>
+      <label class="f">${has ? 'New mobile number' : 'Mobile number'}</label>
+      <div class="phonerow"><select id="mCc">${CODES.map(([c, n]) => `<option value="${c}">${c} ${n}</option>`).join('')}</select>
+      <input type="tel" id="mPhone" placeholder="e.g. 55 123" autocomplete="tel-national" inputmode="tel"></div>
+      <div id="mCodeRow" class="hidden"><label class="f">6-digit code we texted you</label><input type="text" id="mCode" class="codein" inputmode="numeric" autocomplete="one-time-code" maxlength="6"></div>
+      <div class="err" id="mErr"></div>
+      <button class="btn big" id="mOk">Text me a code</button>
+      <button class="ghost" id="mNo">Cancel</button>`, el => {
+      const err = el.querySelector('#mErr'), btn = el.querySelector('#mOk');
+      let stage = 'phone', number = '', confirmFn = null;
+      el.querySelector('#mNo').onclick = closeSheet;
+      btn.onclick = async () => {
+        err.textContent = ''; btn.disabled = true;
+        try {
+          if (stage === 'phone') {
+            const raw = el.querySelector('#mPhone').value.replace(/[^\d]/g, '').replace(/^0+/, '');
+            if (raw.length < 5) { err.textContent = 'Please enter your mobile number.'; btn.disabled = false; return; }
+            number = el.querySelector('#mCc').value + raw;
+            if (has && number === A.user.phoneNumber) { err.textContent = 'That is already your number.'; btn.disabled = false; return; }
+            btn.textContent = 'Sending…';
+            if (has) {
+              const provider = new firebase.auth.PhoneAuthProvider(auth);
+              const vid = await provider.verifyPhoneNumber(number, freshVerifier());
+              confirmFn = code => A.user.updatePhoneNumber(firebase.auth.PhoneAuthProvider.credential(vid, code));
+            } else {
+              const res = await A.user.linkWithPhoneNumber(number, freshVerifier());
+              confirmFn = code => res.confirm(code);
+            }
+            el.querySelector('#mCodeRow').classList.remove('hidden'); el.querySelector('#mCode').focus();
+            stage = 'code'; btn.textContent = 'Verify';
+          } else {
+            const code = el.querySelector('#mCode').value.replace(/\D/g, '');
+            if (code.length !== 6) { err.textContent = 'The code has 6 digits.'; btn.disabled = false; return; }
+            btn.textContent = 'Checking…';
+            await confirmFn(code);
+            await A.user.reload(); A.user = auth.currentUser;
+            try { await db.collection('users').doc(A.user.uid).set({ phone: A.user.phoneNumber || null, updatedAt: firebase.firestore.FieldValue.serverTimestamp() }, { merge: true }); } catch (e) { /* profile copy only */ }
+            if (A.profile) A.profile.phone = A.user.phoneNumber;
+            closeSheet(); emit(); toast('Mobile verified: ' + A.user.phoneNumber, true);
+            return;
+          }
+        } catch (e) {
+          const c = e.code || '';
+          err.textContent = c.includes('credential-already-in-use') || c.includes('provider-already-linked') || c.includes('account-exists')
+            ? 'That number is already used by another Ora Tautai account.'
+            : c.includes('requires-recent-login')
+              ? 'For your security, please log out and log in again, then change your number.'
+              : friendlyAuthError(e);
+          btn.textContent = stage === 'phone' ? 'Text me a code' : 'Verify';
+        }
+        btn.disabled = false;
+      };
+    });
+  }
+
   // -------------------------------------------------------- paywall
   function showPaywall(feature, period) {
     period = period || 'monthly';
@@ -401,6 +493,13 @@ window.OTA = (function () {
     const p = A.profile || {}, pl = plan(), name = (CFG.plans.find(x => x.id === pl) || {}).name || 'Free';
     el.innerHTML = `<div class="card acct-head"><span class="avatar big">${esc((p.name || 'U').charAt(0).toUpperCase())}</span>
       <div><h2>${esc(p.name || 'Your account')}</h2><p class="muted">${esc(A.user.phoneNumber || '')}${p.email ? ' · ' + esc(p.email) : ''}</p></div></div>
+      <div class="card"><h2>Your details</h2>
+        <div class="drow"><span class="dl">Name</span><span>${esc(p.name || '–')}</span></div>
+        <div class="drow"><span class="dl">Email</span><span>${esc(p.email || '–')}</span></div>
+        <div class="drow"><span class="dl">Mobile</span><span>${A.user.phoneNumber ? esc(A.user.phoneNumber) + ' <span class="vbadge">Verified</span>' : '<span class="muted">Not added</span>'}</span></div>
+        <div class="drow"><span class="dl">Sign-in</span><span>${esc(signInMethods().join(' + ') || '–')}</span></div>
+        <div class="dacts"><button class="btn alt" id="xEdit">Edit details</button>
+        <button class="btn alt" id="xMob">${A.user.phoneNumber ? 'Change mobile' : 'Add and verify mobile'}</button></div></div>
       <div class="card"><h2>Your plan</h2><div class="planrow"><span class="badge ${pl}">${esc(name)}${onTrial() ? ' trial' : ''}</span>
       ${A.admin ? '<span>Admin · full access, never expires</span>' : pl !== 'free' ? `<span>${onTrial() ? 'Trial ends' : 'Paid until'} ${new Date(tsMs(A.ent.until)).toLocaleDateString()} (${daysLeft()} days)</span>` : '<span class="muted">Today\'s conditions only</span>'}</div>
       ${A.admin ? '' : `<button class="btn big" id="xUp">${!payOn() ? 'See plans' : pl === 'free' ? 'Upgrade to Pro' : onTrial() ? 'Keep Pro after the trial' : 'Renew or change plan'}</button>
@@ -411,6 +510,8 @@ window.OTA = (function () {
       <div class="card"><h2>Help</h2><p class="small">Questions or problems? Email <b>${esc(CFG.support.email)}</b>${CFG.support.phone ? ' or call <b>' + esc(CFG.support.phone) + '</b>' : ''}.</p>
       <p class="small"><a href="legal/terms.html" target="_blank">Terms of use</a> · <a href="legal/privacy.html" target="_blank">Privacy policy</a></p></div>
       <div class="card"><button class="btn alt" id="xOut">Log out</button> <button class="ghost danger" id="xDel">Delete my account</button></div>`;
+    $('xEdit').onclick = showEditDetails;
+    $('xMob').onclick = showMobile;
     if ($('xUp')) $('xUp').onclick = () => showPaywall();
     if ($('xSync')) $('xSync').onclick = () => syncNow(true);
     if ($('xAdmin')) $('xAdmin').onclick = showAdmin;

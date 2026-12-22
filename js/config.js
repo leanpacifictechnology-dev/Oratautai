@@ -15,7 +15,7 @@ window.OT_CONFIG = {
   accounts: true,
   // Pro/Free limits switch on once the Cloud Functions backend (trials, plans) is deployed.
   // Until then every signed-in user has full access.
-  plansLive: false,
+  plansLive: true,
   // Default administrators (owner): SHA-256 of "email:<address>" or "phone:<+number>".
   // Stored as fingerprints so the owner's email and mobile are not in the public code.
   // Admins always have every feature.

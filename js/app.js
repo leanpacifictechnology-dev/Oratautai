@@ -1573,8 +1573,8 @@
     if (!g) { g = document.createElement('div'); g.id = 'gate'; document.body.appendChild(g); }
     const waiting = !st.ready, needProfile = st.ready && st.user && !st.profile;
     g.innerHTML = `<div class="gate-in">
-      <img src="icons/logo-stacked.png" alt="Ora Tautai" class="gate-logo">
-      <p class="gate-tag">Fish smarter around Rarotonga</p>
+      <img src="icons/logo-stacked.png?v=2" alt="Ora Tautai" class="gate-logo">
+      <p class="gate-tag">Fish Smarter, ${esc(R().name)}</p>
       <ul class="gate-list">
         <li>${GI.when}<div><b>Know when</b><span>Daily fishing score, bite times, tides and moon</span></div></li>
         <li>${GI.where}<div><b>Know where</b><span>Troll lines on current edges, temperature breaks and the wahoo wall</span></div></li>

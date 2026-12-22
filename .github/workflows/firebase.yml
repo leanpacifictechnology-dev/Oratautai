@@ -1,5 +1,5 @@
 name: Deploy Ora Tautai backend (Firebase)
-# project: oro-tautai (vars.FIREBASE_PROJECT_ID) - deploy 2
+# project: oro-tautai (vars.FIREBASE_PROJECT_ID)
 
 on:
   push:
@@ -46,9 +46,32 @@ jobs:
           s = s.replace('false /*OWNER_IDS*/', ' || '.join(ids) if ids else 'false')
           open('firestore.rules', 'w').write(s)
           PY
-      - name: Sign in to Google Cloud
-        uses: google-github-actions/auth@v2
-        with:
-          credentials_json: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+      - name: Read the service account key (tidies copy-paste problems; never prints the key)
+        env:
+          SA: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+        run: |
+          python3 - <<'PY'
+          import os, json, base64, re
+          raw = os.environ.get('SA', '')
+          print('secret length:', len(raw), '| first character code:', ord(raw[0]) if raw else None)
+          t = raw.lstrip('\ufeff').strip().strip('`').strip()
+          if len(t) > 1 and t[0] == t[-1] and t[0] in '"\'': t = t[1:-1]
+          if not t.startswith('{'):
+              try:
+                  d = base64.b64decode(re.sub(r'\s', '', t), validate=False).decode('utf-8', 'ignore').lstrip('\ufeff').strip()
+                  if d.startswith('{'): t = d; print('secret was base64; decoded')
+              except Exception: pass
+          i, j = t.find('{'), t.rfind('}')
+          if i > 0 or (j != -1 and j < len(t) - 1): print('extra text around the key was removed'); t = t[i:j + 1]
+          try:
+              k = json.loads(t)
+          except Exception as e:
+              print('NOT VALID JSON:', type(e).__name__, '| starts with "{":', t.startswith('{'), '| contains "service_account":', 'service_account' in t, '| contains "private_key":', 'private_key' in t)
+              raise SystemExit(1)
+          print('key OK | type:', k.get('type'), '| project:', k.get('project_id'), '| account:', k.get('client_email'))
+          path = os.path.join(os.environ['RUNNER_TEMP'], 'sa.json')
+          open(path, 'w').write(json.dumps(k))
+          open(os.environ['GITHUB_ENV'], 'a').write('GOOGLE_APPLICATION_CREDENTIALS=' + path + '\n')
+          PY
       - name: Deploy functions and security rules
         run: npx --yes firebase-tools@13 deploy --only functions,firestore:rules --project "${{ vars.FIREBASE_PROJECT_ID }}" --non-interactive --force

@@ -1,4 +1,5 @@
 name: Deploy Ora Tautai backend (Firebase)
+# project: oro-tautai (vars.FIREBASE_PROJECT_ID)
 
 on:
   push:

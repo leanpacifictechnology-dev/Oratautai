@@ -41,7 +41,7 @@ window.OTA = (function () {
   }
   const isPro = () => plan() !== 'free';
   const daysLeft = () => { const u = A.ent && tsMs(A.ent.until); return u ? Math.max(0, Math.ceil((u - Date.now()) / 86400000)) : 0; };
-  const onTrial = () => !!(A.ent && A.ent.trial && isPro());
+  const onTrial = () => !!(A.ent && A.ent.trial && isPro() && !A.admin);
 
   /** Returns true if allowed; otherwise opens the paywall and returns false. */
   function requirePro(feature) {
@@ -402,16 +402,16 @@ window.OTA = (function () {
     el.innerHTML = `<div class="card acct-head"><span class="avatar big">${esc((p.name || 'U').charAt(0).toUpperCase())}</span>
       <div><h2>${esc(p.name || 'Your account')}</h2><p class="muted">${esc(A.user.phoneNumber || '')}${p.email ? ' · ' + esc(p.email) : ''}</p></div></div>
       <div class="card"><h2>Your plan</h2><div class="planrow"><span class="badge ${pl}">${esc(name)}${onTrial() ? ' trial' : ''}</span>
-      ${pl !== 'free' ? `<span>${onTrial() ? 'Trial ends' : 'Paid until'} ${new Date(tsMs(A.ent.until)).toLocaleDateString()} (${daysLeft()} days)</span>` : '<span class="muted">Today\'s conditions only</span>'}</div>
-      <button class="btn big" id="xUp">${!payOn() ? 'See plans' : pl === 'free' ? 'Upgrade to Pro' : onTrial() ? 'Keep Pro after the trial' : 'Renew or change plan'}</button>
-      ${!payOn() ? '<p class="muted small">Online payments are coming soon.</p>' : ''}</div>
+      ${A.admin ? '<span>Admin · full access, never expires</span>' : pl !== 'free' ? `<span>${onTrial() ? 'Trial ends' : 'Paid until'} ${new Date(tsMs(A.ent.until)).toLocaleDateString()} (${daysLeft()} days)</span>` : '<span class="muted">Today\'s conditions only</span>'}</div>
+      ${A.admin ? '' : `<button class="btn big" id="xUp">${!payOn() ? 'See plans' : pl === 'free' ? 'Upgrade to Pro' : onTrial() ? 'Keep Pro after the trial' : 'Renew or change plan'}</button>
+      ${!payOn() ? '<p class="muted small">Online payments are coming soon.</p>' : ''}`}</div>
       <div class="card"><h2>Cloud backup</h2><p class="muted small">${isPro() ? 'Your FADs, marks and catches are backed up to your account and restored on a new phone.' : 'Pro backs up your FADs, marks and catches to your account.'}</p>
       ${isPro() ? '<button class="btn alt" id="xSync">Sync now</button>' : ''}</div>
       ${A.admin ? '<div class="card"><h2>Admin</h2><button class="btn" id="xAdmin">Open admin panel</button></div>' : ''}
       <div class="card"><h2>Help</h2><p class="small">Questions or problems? Email <b>${esc(CFG.support.email)}</b>${CFG.support.phone ? ' or call <b>' + esc(CFG.support.phone) + '</b>' : ''}.</p>
       <p class="small"><a href="legal/terms.html" target="_blank">Terms of use</a> · <a href="legal/privacy.html" target="_blank">Privacy policy</a></p></div>
       <div class="card"><button class="btn alt" id="xOut">Log out</button> <button class="ghost danger" id="xDel">Delete my account</button></div>`;
-    $('xUp').onclick = () => showPaywall();
+    if ($('xUp')) $('xUp').onclick = () => showPaywall();
     if ($('xSync')) $('xSync').onclick = () => syncNow(true);
     if ($('xAdmin')) $('xAdmin').onclick = showAdmin;
     $('xOut').onclick = async () => { await auth.signOut(); toast('Logged out'); };

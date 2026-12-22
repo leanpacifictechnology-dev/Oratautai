@@ -75,7 +75,9 @@ jobs:
           PY
       - name: Deploy functions and security rules
         run: npx --yes firebase-tools@16 deploy --only functions,firestore:rules --project "${{ vars.FIREBASE_PROJECT_ID }}" --non-interactive --force
-      - name: Give existing users without a plan a 14-day trial (safe to re-run)
+      - name: Admins to permanent Charter; other existing users without a plan get a 14-day trial (safe to re-run)
         env:
           PROJECT_ID: ${{ vars.FIREBASE_PROJECT_ID }}
+          ADMIN_EMAILS: ${{ secrets.ADMIN_EMAILS }}
+          ADMIN_PHONES: ${{ secrets.ADMIN_PHONES }}
         run: node functions/scripts/backfill-trials.js

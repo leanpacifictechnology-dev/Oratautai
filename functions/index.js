@@ -36,11 +36,25 @@ function isAdminUser(u) {
 }
 async function applyAdmin(uid) {
   const u = await admin.auth().getUser(uid);
-  if (isAdminUser(u) && !(u.customClaims && u.customClaims.admin)) {
+  const isAdm = isAdminUser(u) || !!(u.customClaims && u.customClaims.admin);
+  if (isAdm && !(u.customClaims && u.customClaims.admin)) {
     await admin.auth().setCustomUserClaims(uid, Object.assign({}, u.customClaims, { admin: true }));
-    return true;
   }
-  return !!(u.customClaims && u.customClaims.admin);
+  if (isAdm) await adminCharter(uid);
+  return isAdm;
+}
+
+// Admins keep full Charter access permanently (never a trial).
+const ADMIN_UNTIL = Date.UTC(2100, 0, 1);
+async function adminCharter(uid) {
+  const ref = db.collection('entitlements').doc(uid);
+  const c = (await ref.get()).data();
+  if (c && c.plan === 'charter' && !c.trial && c.source === 'admin' && c.until && c.until.toMillis() >= ADMIN_UNTIL) return;
+  await ref.set({
+    plan: 'charter', trial: false, source: 'admin',
+    until: admin.firestore.Timestamp.fromMillis(ADMIN_UNTIL),
+    updatedAt: admin.firestore.FieldValue.serverTimestamp()
+  }, { merge: true });
 }
 
 function addMonths(fromMs, months) {

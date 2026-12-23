@@ -1,0 +1,20 @@
+name: Build offline chart (OpenStreetMap)
+# Builds data/chart_<island>.json and attaches it to the run; it is then checked and committed by hand.
+on:
+  push:
+    branches: [ main ]
+    paths: [ 'tools/build_chart.py', '.github/workflows/chart-data.yml' ]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Rarotonga
+        run: mkdir -p data && python3 tools/build_chart.py rarotonga -21.40 -160.00 -21.06 -159.56
+      - uses: actions/upload-artifact@v4
+        with:
+          name: chart-data
+          path: data/chart_*.json

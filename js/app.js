@@ -429,7 +429,7 @@
       let hot;
       if (band[i] && lee != null) hot = light ? true : IF.angleDiff(IF.bearingFrom(R().clat, R().clon, b.lats[r], b.lons[c]), lee) <= SECTOR;
       if (S.settings.onlineMap && b.z[i] != null && b.z[i] >= 0) continue; // show the real island from the street map
-      const col = IF.depthColor(b.z[i], band[i], hot);
+      const col = S.chart && b.z[i] != null && b.z[i] >= 0 ? '#a8e6e1' : IF.depthColor(b.z[i], band[i], hot); // the offline chart draws the real coast
       if (!col) continue;
       const dep = b.z[i] == null ? 0 : -b.z[i];
       cx.globalAlpha = (band[i] || dep <= 600) ? 1 : Math.max(0, 1 - (dep - 600) / 1400); // fades away by ~2000 m
@@ -456,6 +456,7 @@
     planLayer = L.layerGroup().addTo(map);
     tiles = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 17 });
     if (S.settings.onlineMap) tiles.addTo(map);
+    tiles.on('tileerror', () => { tileFails++; if (tileFails === 3) drawChart(); });
     markLayer = L.layerGroup().addTo(map);
     catchLayer = L.layerGroup().addTo(map);
     tripLine = L.polyline([], { color: '#ffd400', weight: 4 }).addTo(map);
@@ -466,6 +467,7 @@
     map.on('contextmenu', e => { if (e.originalEvent && e.originalEvent.preventDefault) e.originalEvent.preventDefault(); pointCard(e.latlng.lat, e.latlng.lng); });
     map.on('click', e => { if (S.measure) { S.measure.push([e.latlng.lat, e.latlng.lng]); drawNav(); } });
     drawBathyLayer();
+    drawChart();
   }
   function drawBathyLayer() {
     if (!map) return;
@@ -476,6 +478,87 @@
     bathyLayer.bringToBack(); if (tiles && map.hasLayer(tiles)) tiles.bringToBack();
     drawContours();
   }
+  // ------------------------------------------------ offline chart (OpenStreetMap)
+  // Coastline, reef, roads and harbours drawn on the phone, so the map still works out of mobile range.
+  let chartLayer = null, chartLbl = null, chartRnd = null, tileFails = 0;
+  async function loadChart() {
+    const key = 'chart_' + R().id, c = await idb.get(key);
+    if (c && c.land) S.chart = c;
+    try {
+      const res = await fetch('data/chart_' + R().id + '.json', { cache: 'no-cache' });
+      if (res.ok) {
+        const j = await res.json();
+        if (j && j.land && j.land.length) { S.chart = j; if (!c || c.built !== j.built) await idb.set(key, j); }
+      }
+    } catch (e) { /* offline: keep the saved copy */ }
+    if (S.bathy) renderBathy();
+    drawChart();
+    if (S.view === 'set') renderSettings();
+  }
+  const chartMode = () => !!(S.chart && (!S.settings.onlineMap || !navigator.onLine || tileFails >= 3));
+  function drawChart() {
+    if (!map) return;
+    if (!map.getPane('chart')) {
+      const a = map.createPane('chart'); a.style.zIndex = 450; a.style.pointerEvents = 'none';
+      const b = map.createPane('chartLbl'); b.style.zIndex = 460; b.style.pointerEvents = 'none';
+      chartRnd = L.canvas({ pane: 'chart', padding: 0.3 });
+      chartLayer = L.layerGroup().addTo(map); chartLbl = L.layerGroup().addTo(map);
+      map.on('zoomend', drawChartLabels);
+    }
+    chartLayer.clearLayers(); chartLbl.clearLayers();
+    if (!chartMode()) return;
+    const c = S.chart, o = { pane: 'chart', renderer: chartRnd, interactive: false };
+    const add = (fn, pts, st) => fn(pts, Object.assign({}, o, st)).addTo(chartLayer);
+    (c.reef || []).forEach(r => add(L.polyline, r, { color: '#ffffff', weight: 2.2, opacity: 0.85, dashArray: '2 5' }));
+    (c.land || []).forEach(r => add(r.closed ? L.polygon : L.polyline, r.c, { color: '#7a6640', weight: 1.4, fillColor: '#efe4c4', fillOpacity: 1 }));
+    (c.runway || []).forEach(r => add(L.polyline, r, { color: '#9ca3af', weight: 5 }));
+    (c.roads || []).slice().sort((a, b) => b.k - a.k).forEach(r => add(L.polyline, r.c,
+      r.k === 1 ? { color: '#d97706', weight: 2.4 } : r.k === 2 ? { color: '#a8a29e', weight: 1.4 } : { color: '#c8bfae', weight: 0.9 }));
+    drawChartLabels();
+  }
+  function drawChartLabels() {
+    if (!chartLbl) return;
+    chartLbl.clearLayers();
+    if (!chartMode()) return;
+    const z = map.getZoom(), show = { harbour: 12, town: 11, village: 12, suburb: 14 }, prio = { town: 0, harbour: 1, village: 2, suburb: 3 }, placed = [];
+    (S.chart.labels || []).filter(l => show[l.k] != null && z >= show[l.k]).sort((a, b) => prio[a.k] - prio[b.k]).filter(l => {
+      const pt = map.latLngToContainerPoint([l.lat, l.lon]); // skip labels that would sit on top of another
+      if (placed.some(q => Math.abs(q.x - pt.x) < 90 && Math.abs(q.y - pt.y) < 18)) return false;
+      placed.push(pt); return true;
+    }).forEach(l => L.marker([l.lat, l.lon], {
+      pane: 'chartLbl', interactive: false,
+      icon: L.divIcon({ className: '', iconSize: [140, 16], iconAnchor: [70, 8], html: `<div class="chlbl ${l.k}">${l.k === 'harbour' ? '⚓ ' : ''}${esc(l.n)}</div>` })
+    }).addTo(chartLbl));
+  }
+  window.addEventListener('online', () => { tileFails = 0; drawChart(); });
+  window.addEventListener('offline', drawChart);
+
+  // ------------------------------------------------ ready for offline (Settings card)
+  function offlineRows() {
+    const ok = (b, t) => `<span class="offok ${b ? 'y' : 'n'}">${b ? '✓' : '✗'}</span><span>${t}</span>`;
+    const condAge = S.fetchedAt ? Date.now() - S.fetchedAt : null;
+    const rows = [
+      ok(!!(navigator.serviceWorker && navigator.serviceWorker.controller), '<b>App</b> saved on this phone'),
+      ok(!!S.chart, `<b>Offline chart</b>: coast, reef, harbours, roads${S.chart ? ' (' + esc(S.chart.built) + ')' : ''}`),
+      ok(!!S.bathy, '<b>Depth map</b> and depth lines'),
+      ok(condAge != null && condAge < 12 * IF.H, `<b>Forecast, tides and moon</b>${S.fetchedAt ? ': updated ' + new Date(S.fetchedAt).toLocaleString() : ''}`)
+    ];
+    if (pro()) rows.push(ok(!!(S.ocean && Date.now() - S.ocean.fetched < 12 * IF.H), `<b>Currents and water temperature</b>${S.ocean ? ': updated ' + new Date(S.ocean.fetched).toLocaleString() : ''}`));
+    rows.push(`<span class="offok i">i</span><span><b>Street map</b>: <span id="offTiles">checking…</span></span>`);
+    return rows.map(r => `<div class="offrow">${r}</div>`).join('');
+  }
+  async function countTiles() {
+    const el = $('offTiles'); if (!el) return;
+    try { const c = await caches.open('if-tiles'); const n = (await c.keys()).length; el.textContent = n + ' map pieces you have viewed are saved. The offline chart covers the rest.'; }
+    catch (e) { el.textContent = 'the offline chart is used when the street map can\'t load.'; }
+  }
+  async function getReadyOffline() {
+    const b = $('sOffline'); if (b) { b.disabled = true; b.textContent = 'Saving…'; }
+    await Promise.all([loadConditions(), loadBathy(true), loadChart(), pro() ? loadOcean(true) : null].map(p => Promise.resolve(p).catch(() => null)));
+    if (S.view === 'set') renderSettings();
+    toast(navigator.onLine ? 'Saved for offline. The app will work out of mobile range.' : 'No internet right now. Using what is already saved.', navigator.onLine);
+  }
+
   // ------------------------------------------------- depth contour lines
   const depthOn = () => (S.settings.layers || {}).depth !== false;
   const trollOn = () => (S.settings.layers || {}).troll !== false;
@@ -571,6 +654,7 @@
     tb.classList.toggle('rec', !!S.trip);
     drawPlan(pl);
     drawOcean();
+    drawMob();
     document.querySelector('#nav [data-v=map]').classList.toggle('rec', !!S.trip);
   }
   function updateBoat() {
@@ -918,7 +1002,8 @@
     if (S.gps.err) h += `<div class="hudwarn">${esc(S.gps.err)}</div>`;
     if (!S.bathy) h += `<div class="hudwarn">${S.bathyLoading ? 'Downloading depth map…' : esc(S.bathyErr || 'Depth map not downloaded yet.')} ${S.bathyLoading ? '' : '<button class="btn alt" id="hudBathy">Download</button>'}</div>`;
     if (S.viewTrip) h += `<div class="hudwarn" style="background:#efe3ff">Showing trip ${IF.dateTimeLabel(S.viewTrip.start)} · ${(S.viewTrip.dist / 1852).toFixed(1)} nm <button class="btn alt" id="hudClose">Hide</button></div>`;
-    el.innerHTML = h;
+    el.innerHTML = mobHud() + h;
+    bindMobHud();
     const hn = $('hudNav'); if (hn) hn.onclick = () => {
       const n = S.nav;
       openDlg(`<h2>🧭 Going to</h2><p><b>${esc(n.name)}</b></p><p class="muted small">${IF.fmtDDM(n.lat, n.lon)}</p>
@@ -1033,8 +1118,10 @@
         if (tripLine) tripLine.addLatLng([c.latitude, c.longitude]);
       }
     }
+    mobOnFix(S.gps.pos);
     checkZones();
     updateBoat();
+    if (S.mob) drawMob();
     if (S.nav) { checkArrive(); drawNav(); } else renderHud();
   }
   function zoneName(id) {
@@ -1145,6 +1232,133 @@
       S.measureTot = tot;
     }
     renderHud();
+  }
+
+  // ---------------------------------------------------------- man overboard
+  // Free for everyone (safety). One press marks the spot, sounds the alarm and steers you back.
+  S.mob = ls.get('if_mob', null);
+  let mobLayer = null, mobTimer = null;
+  const saveMob = () => { if (S.mob) ls.set('if_mob', S.mob); else ls.del('if_mob'); };
+  const movePt = (lat, lon, brg, m) => {
+    const d = m / 6371000, b = brg * Math.PI / 180, la = lat * Math.PI / 180, lo = lon * Math.PI / 180;
+    const la2 = Math.asin(Math.sin(la) * Math.cos(d) + Math.cos(la) * Math.sin(d) * Math.cos(b));
+    const lo2 = lo + Math.atan2(Math.sin(b) * Math.sin(d) * Math.cos(la), Math.cos(d) - Math.sin(la) * Math.sin(la2));
+    return [la2 * 180 / Math.PI, lo2 * 180 / Math.PI];
+  };
+  function mobAlarm() {
+    try { navigator.vibrate && navigator.vibrate([900, 300, 900, 300, 900, 300, 900]); } catch (e) { /* ignore */ }
+    unlockAudio();
+    try {
+      for (let i = 0; i < 8; i++) {
+        const o = S.audio.createOscillator(), g = S.audio.createGain(), t0 = S.audio.currentTime + i * 0.5;
+        o.type = 'square'; o.frequency.setValueAtTime(i % 2 ? 880 : 1320, t0);
+        g.gain.setValueAtTime(0.3, t0); g.gain.setValueAtTime(0, t0 + 0.42);
+        o.connect(g); g.connect(S.audio.destination); o.start(t0); o.stop(t0 + 0.45);
+      }
+    } catch (e) { /* ignore */ }
+  }
+  /** Where the person has probably drifted to, using the model current for this hour (null if unknown). */
+  function mobDrift() {
+    const m = S.mob; if (!m || m.lat == null || !S.cond) return null;
+    const hr = Math.floor(now() / IF.H) * IF.H;
+    const h = S.cond.days.flatMap(d => d.hours).find(x => x.t === hr);
+    if (!h || h.cur == null || h.curDir == null || h.cur < 0.05) return null;
+    const mins = (Date.now() - m.t) / 60000, dist = h.cur * NM * mins / 60;
+    const [lat, lon] = movePt(m.lat, m.lon, h.curDir, dist);
+    return { lat, lon, kn: h.cur, dir: h.curDir, dist };
+  }
+  function pressMob() {
+    unlockAudio();
+    if (S.mob) { show('map'); mobFit(); return; }
+    let p = S.gps.pos && Date.now() - S.gps.pos.t < 30000 ? S.gps.pos : null;
+    const last = S.trip && S.trip.pts[S.trip.pts.length - 1];
+    if (!p && last && Date.now() - last[2] < 120000) p = { lat: last[0], lon: last[1], acc: null };
+    S.mob = p ? { t: Date.now(), lat: +p.lat.toFixed(6), lon: +p.lon.toFixed(6), acc: p.acc != null ? Math.round(p.acc) : null }
+      : { t: Date.now(), lat: null, lon: null, pending: true };
+    saveMob();
+    if (!S.gps.on) startGps();
+    mobAlarm();
+    show('map'); mobStart(); mobFit();
+    if (!p) toast('MAN OVERBOARD: waiting for GPS. The first fix will be marked.', true);
+  }
+  function mobStart() {
+    clearInterval(mobTimer);
+    if (S.mob) mobTimer = setInterval(() => { if (S.view === 'map') renderHud(); }, 5000);
+    drawMob(); renderHud();
+  }
+  function mobFit() {
+    const m = S.mob, p = S.gps.pos; if (!map || !m || m.lat == null) return;
+    S.follow = false;
+    if (p) map.fitBounds([[p.lat, p.lon], [m.lat, m.lon]], { padding: [90, 90], maxZoom: 17 });
+    else map.setView([m.lat, m.lon], 16);
+  }
+  function mobOnFix(p) {
+    if (!S.mob || !S.mob.pending) return;
+    S.mob = { t: S.mob.t, lat: +p.lat.toFixed(6), lon: +p.lon.toFixed(6), acc: Math.round(p.acc || 0), late: Math.round((Date.now() - S.mob.t) / 1000) };
+    saveMob(); drawMob(); mobFit();
+  }
+  function mobInfo() {
+    const m = S.mob, p = S.gps.pos; if (!m || m.lat == null || !p) return null;
+    const d = IF.distM(p.lat, p.lon, m.lat, m.lon), b = IF.bearingTo(p.lat, p.lon, m.lat, m.lon);
+    const steer = p.hdg != null && p.kn > 1 ? ((b - p.hdg + 540) % 360) - 180 : null;
+    return { d, b, steer };
+  }
+  function mobHud() {
+    const m = S.mob; if (!m) return '';
+    const ago = IF.fmtDur(Date.now() - m.t), mi = mobInfo(), dr = mobDrift();
+    let main;
+    if (m.lat == null) main = '<div class="mobrow">Waiting for GPS fix…</div>';
+    else if (!mi) main = `<div class="mobrow">Turn GPS on to steer back</div>`;
+    else {
+      const st = mi.steer == null ? '' : Math.abs(mi.steer) < 10 ? '<b>▲ on course</b>' : mi.steer < 0 ? `<b>◀ ${Math.round(-mi.steer)}°</b>` : `<b>${Math.round(mi.steer)}° ▶</b>`;
+      main = mi.d < 20 ? '<div class="mobrow"><b class="big">At the MOB position</b></div>'
+        : `<div class="mobrow"><b class="big">${fmtNm(mi.d)}</b><b>${Math.round(mi.b)}° ${IF.compass(mi.b)}</b>${st}</div>`;
+    }
+    return `<div class="mobcard" id="mobCard"><div class="mobh">MAN OVERBOARD <span>${ago} ago</span></div>${main}
+      ${m.lat != null ? `<div class="mobpos">${IF.fmtDDM(m.lat, m.lon)}${m.late ? ` <i>(marked ${m.late} s late)</i>` : ''}</div>` : ''}
+      ${dr ? `<div class="mobdrift">Current ${dr.kn.toFixed(1)} kn to ${IF.compass(dr.dir)}: look about ${fmtNm(dr.dist)} ${IF.compass(dr.dir)} of the mark</div>` : ''}
+      <div class="mobbtns"><button type="button" id="mobRadio">Radio call</button><button type="button" id="mobShow">Show</button><button type="button" id="mobClear">Clear</button></div></div>`;
+  }
+  function bindMobHud() {
+    const r = $('mobRadio'); if (!r) return;
+    r.onclick = mobRadio;
+    $('mobShow').onclick = mobFit;
+    $('mobClear').onclick = () => openDlg(`<h2>Clear man overboard?</h2><p>Only clear it once the person is back on board, or if MOB was pressed by mistake.</p>
+      <div class="dlgacts"><button type="button" class="btn alt" id="mcNo">Keep MOB on</button><button type="button" class="btn red" id="mcYes">Clear MOB</button></div>`, () => {
+      $('mcNo').onclick = closeDlg;
+      $('mcYes').onclick = () => { closeDlg(); S.mob = null; saveMob(); clearInterval(mobTimer); drawMob(); renderHud(); toast('MOB cleared'); };
+    });
+  }
+  function mobRadio() {
+    const m = S.mob;
+    const pos = m && m.lat != null ? IF.fmtDDM(m.lat, m.lon).replace(/\s{2,}/, ', ') : '(waiting for GPS)';
+    const txt = `MAYDAY, MAYDAY, MAYDAY. This is [boat name], [boat name], [boat name]. MAYDAY [boat name]. Man overboard. Position ${pos} at ${IF.hhmm(IF.fromReal(m.t, off()))} local time. [Number] people on board. Requesting immediate assistance. Over.`;
+    openDlg(`<h2>Radio call: VHF channel 16</h2>
+      <p class="muted small">If you can't get the person back quickly, call on channel 16 and read this out. Use your boat's name.</p>
+      <div class="mobtxt">${esc(txt)}</div>
+      <div class="dlgacts"><button type="button" class="btn alt" id="mrCopy">Copy</button><button type="button" class="btn" id="mrOk">Close</button></div>`, () => {
+      $('mrOk').onclick = closeDlg;
+      $('mrCopy').onclick = () => copyText(txt, 'Radio call copied');
+    });
+  }
+  function drawMob() {
+    if (!map) return;
+    if (!mobLayer) mobLayer = L.layerGroup().addTo(map);
+    mobLayer.clearLayers();
+    const m = S.mob, p = S.gps.pos;
+    $('btnMob').classList.toggle('on', !!m);
+    if (!m || m.lat == null) return;
+    const dr = mobDrift();
+    if (dr) {
+      L.polyline([[m.lat, m.lon], [dr.lat, dr.lon]], { color: '#dc2626', weight: 2, dashArray: '4 6', interactive: false }).addTo(mobLayer);
+      L.marker([dr.lat, dr.lon], { interactive: false, icon: L.divIcon({ className: '', iconSize: [22, 22], iconAnchor: [11, 11], html: '<div class="mobdr"></div>' }) }).addTo(mobLayer);
+    }
+    if (p) {
+      L.polyline([[p.lat, p.lon], [m.lat, m.lon]], { color: '#fff', weight: 8, opacity: 0.85, interactive: false }).addTo(mobLayer);
+      L.polyline([[p.lat, p.lon], [m.lat, m.lon]], { color: '#dc2626', weight: 4, interactive: false }).addTo(mobLayer);
+    }
+    L.marker([m.lat, m.lon], { zIndexOffset: 2000, icon: L.divIcon({ className: '', iconSize: [44, 44], iconAnchor: [22, 22], html: '<div class="mobmk"><span>MOB</span></div>' }) })
+      .on('click', mobFit).addTo(mobLayer);
   }
 
   // ----------------------------------------------------------------- strikes
@@ -1402,13 +1616,143 @@
     });
   }
 
+  // ---------------------------------------------------------- catch insights
+  // Looks across the catch log for what the fish had in common (time, tide, moon, water, spot, lure).
+  const MOON4 = ph => ph < 0.125 || ph >= 0.875 ? 'New moon' : ph < 0.375 ? 'Waxing (first quarter)' : ph < 0.625 ? 'Full moon' : 'Waning (last quarter)';
+  function catchFacts(c) {
+    const f = {}, r = R(), real = IF.toReal(c.t, off()), M = 60000;
+    f.species = c.species;
+    // spot: the named mark, else the nearest mark within 2 km, else open water
+    let spot = c.where || null;
+    if (!spot && c.lat != null) {
+      let best = null;
+      myMarks().forEach(m => { const d = IF.distM(c.lat, c.lon, m.lat, m.lon); if (d <= 2000 && (!best || d < best.d)) best = { d, n: m.name }; });
+      spot = best ? 'Near ' + best.n : 'Open water';
+    }
+    f.spot = spot;
+    // time of day from the real sunrise / sunset that day
+    try {
+      const tm = SunCalc.getTimes(new Date(real), r.clat, r.clon);
+      const sr = IF.fromReal(tm.sunrise.getTime(), off()), ss = IF.fromReal(tm.sunset.getTime(), off());
+      const hr = new Date(c.t).getUTCHours();
+      f.time = c.t >= sr - 60 * M && c.t <= sr + 120 * M ? 'Dawn'
+        : c.t >= ss - 120 * M && c.t <= ss + 60 * M ? 'Dusk'
+        : c.t < sr - 60 * M || c.t > ss + 60 * M ? 'Night'
+        : hr < 11 ? 'Morning' : hr < 14 ? 'Midday (11:00–14:00)' : 'Afternoon';
+    } catch (e) { /* ignore */ }
+    try { f.moon = MOON4(SunCalc.getMoonIllumination(new Date(real)).phase); } catch (e) { /* ignore */ }
+    const rep = c.rep, h = rep && rep.hours ? (rep.hours.find(x => x.t === Math.floor(c.t / IF.H) * IF.H) || rep.hours[1] || rep.hours[0]) : null;
+    // tide
+    if (h && h.rate != null && h.sea != null) f.tide = h.rate > 0.02 ? 'Rising tide' : h.rate < -0.02 ? 'Falling tide' : 'Slack tide';
+    else if (c.cond && c.cond.Tide) f.tide = c.cond.Tide.split(' ')[0] + ' tide';
+    // solunar
+    const a = rep && rep.astro;
+    if (a && (a.majors || a.minors)) {
+      const inMaj = (a.majors || []).some(x => x && Math.abs(c.t - x) <= 75 * M), inMin = (a.minors || []).some(x => x && Math.abs(c.t - x) <= 45 * M);
+      f.solunar = inMaj ? 'Major feeding period' : inMin ? 'Minor feeding period' : 'Outside feeding periods';
+    }
+    // water temperature, in half-degree steps
+    let sst = h && h.sst != null ? h.sst : null;
+    if (sst == null && c.cond && c.cond['Sea temp']) sst = parseFloat(c.cond['Sea temp']);
+    if (sst != null && !isNaN(sst)) { const lo = Math.floor(sst * 2) / 2; f.water = lo.toFixed(1) + '–' + (lo + 0.5).toFixed(1) + ' °C'; f.sst = sst; }
+    // lee or windward side of the island
+    if (h && h.wind != null && h.windDir != null && c.lat != null && h.wind >= 5) {
+      const dd = IF.angleDiff(IF.bearingTo(r.clat, r.clon, c.lat, c.lon), (h.windDir + 180) % 360);
+      f.side = dd <= 60 ? 'Lee side (sheltered)' : dd >= 120 ? 'Windward side' : 'Side-on to the wind';
+    }
+    if (c.lure) f.lure = c.lure.trim().toLowerCase().replace(/^./, x => x.toUpperCase());
+    if (c.strikeId) { const k = S.strikes.find(x => x.id === c.strikeId); if (k && k.kn != null) f.speed = Math.floor(k.kn) + '–' + (Math.floor(k.kn) + 1) + ' kn'; }
+    return f;
+  }
+  const FACTORS = [
+    ['time', 'Time of day'], ['tide', 'Tide'], ['moon', 'Moon'], ['solunar', 'Moon feeding periods'],
+    ['water', 'Water temperature'], ['side', 'Side of the island'], ['spot', 'Spots'], ['lure', 'Lures'], ['speed', 'Trolling speed at the strike']
+  ];
+  function tally(facts, k) {
+    const m = new Map(); let n = 0;
+    facts.forEach(f => { if (f[k]) { m.set(f[k], (m.get(f[k]) || 0) + 1); n++; } });
+    return { n, rows: [...m.entries()].sort((a, b) => b[1] - a[1]) };
+  }
+  /** Today against the user's best: moon, tide at dawn and dusk, water temperature. */
+  function todayMatch(best) {
+    if (!S.cond) return [];
+    const d = S.cond.days.find(x => x.rel === 0); if (!d) return [];
+    const out = [], r = R(), M = 60000;
+    if (best.moon) { const tm = MOON4(SunCalc.getMoonIllumination(new Date(IF.toReal(d.date + 12 * IF.H, off()))).phase); out.push([tm === best.moon, 'Moon', tm]); }
+    if (best.tide) {
+      try {
+        const tm = SunCalc.getTimes(new Date(IF.toReal(d.date + 12 * IF.H, off())), r.clat, r.clon);
+        const at = x => { const h = d.hours.find(q => q.t === Math.floor(x / IF.H) * IF.H); return h && h.sea != null ? (h.rate > 0.02 ? 'Rising tide' : h.rate < -0.02 ? 'Falling tide' : 'Slack tide') : null; };
+        const dawn = at(IF.fromReal(tm.sunrise.getTime(), off()) + 30 * M), dusk = at(IF.fromReal(tm.sunset.getTime(), off()) - 60 * M);
+        if (dawn) out.push([dawn === best.tide, 'Dawn', dawn.toLowerCase()]);
+        if (dusk) out.push([dusk === best.tide, 'Dusk', dusk.toLowerCase()]);
+      } catch (e) { /* ignore */ }
+    }
+    if (best.water) {
+      const ss = d.hours.map(h => h.sst).filter(x => x != null);
+      if (ss.length) {
+        const av = ss.reduce((a, b) => a + b, 0) / ss.length, lo = Math.floor(av * 2) / 2, w = lo.toFixed(1) + '–' + (lo + 0.5).toFixed(1) + ' °C';
+        out.push([w === best.water, 'Water', av.toFixed(1) + ' °C']);
+      }
+    }
+    return out;
+  }
+  function renderInsights(el) {
+    if (!pro()) {
+      el.innerHTML = `<div class="card locked center"><div class="lockic">🔒</div><h2>Catch insights is a Pro feature</h2>
+        <p>See what your fish had in common: time of day, tide, moon, water temperature, spot and lure. Then see how today matches your best days.</p>
+        <button class="btn big" id="insUp">${OTA.state.user ? 'Upgrade to Pro' : 'Start ' + (OT_CONFIG.trialDays || 14) + '-day free trial'}</button></div>`;
+      $('insUp').onclick = () => OTA.requirePro('Catch insights');
+      return;
+    }
+    const all = myCatches(), spp = [...new Set(all.map(c => c.species))];
+    if (S.insSp && !spp.includes(S.insSp)) S.insSp = null;
+    const cs = S.insSp ? all.filter(c => c.species === S.insSp) : all;
+    if (all.length < 3) {
+      el.innerHTML = `<div class="card center"><h2>Catch insights</h2><p class="muted">Log at least 3 fish to see what they have in common. You have ${all.length} so far.</p>
+        <p class="muted small">Log each fish as soon as you can. Then the app can save the tide, moon, wind and water temperature for that moment.</p></div>`;
+      return;
+    }
+    const facts = cs.map(catchFacts);
+    const kg = cs.reduce((a, c) => a + (c.kg || 0), 0), days = new Set(cs.map(c => IF.dayStart(c.t))).size;
+    const big = cs.filter(c => c.kg).sort((a, b) => b.kg - a.kg)[0];
+    const best = {}, cards = [];
+    FACTORS.forEach(([k, label]) => {
+      const t = tally(facts, k); if (!t.n) return;
+      if (t.rows[0][1] >= 2 && (t.rows.length === 1 || t.rows[0][1] > t.rows[1][1])) best[k] = t.rows[0][0];
+      const max = t.rows[0][1];
+      cards.push(`<div class="card ins"><h2>${label}</h2>${t.rows.slice(0, 5).map(([v, n]) => `<div class="insrow${best[k] === v ? ' top' : ''}">
+        <span class="insl">${esc(v)}</span><span class="insbar"><i style="width:${Math.max(4, Math.round(n / max * 100))}%"></i></span><span class="insn">${n}</span></div>`).join('')}
+        ${k === 'time' ? '<p class="muted small">Dawn: first light to 2 h after sunrise. Dusk: 2 h before sunset to dark.</p>' : ''}
+        ${t.n < cs.length ? `<p class="muted small">${cs.length - t.n} of ${cs.length} fish have no ${label.toLowerCase()} saved.</p>` : ''}</div>`);
+    });
+    const order = ['time', 'tide', 'moon', 'water', 'spot', 'lure'];
+    const sumLbl = { time: x => x, tide: x => x, moon: x => x, water: x => x + ' water', spot: x => x, lure: x => 'Lure: ' + x };
+    const summary = order.filter(k => best[k]).map(k => `<li>${esc(sumLbl[k](best[k]))}</li>`).join('');
+    const tm = todayMatch(best);
+    const hits = tm.filter(x => x[0]).length;
+    el.innerHTML = `<div class="chips insf"><button class="${S.insSp ? '' : 'on'}" data-sp="">All fish</button>${spp.map(s => `<button class="${S.insSp === s ? 'on' : ''}" data-sp="${esc(s)}">${esc(s)}</button>`).join('')}</div>
+      <div class="card"><h2>${esc(S.insSp || 'All fish')}</h2><div class="insstats">
+        <div><b>${cs.length}</b><span>fish</span></div><div><b>${days}</b><span>days with fish</span></div>
+        <div><b>${kg ? Math.round(kg) : '–'}</b><span>kg total</span></div><div><b>${big ? big.kg : '–'}</b><span>kg biggest</span></div></div>
+        ${summary ? `<h3 class="rephd">Most of your fish came at</h3><ul class="repnotes">${summary}</ul>` : '<p class="muted small">No clear pattern yet. It shows up as you log more fish.</p>'}
+        ${cs.length < 10 ? '<p class="muted small">Early days: patterns firm up after about 10 fish.</p>' : ''}</div>
+      ${tm.length ? `<div class="card"><h2>Today vs your best days</h2><p class="small"><b>${hits} of ${tm.length}</b> match what worked before.</p>
+        ${tm.map(([ok, k, v]) => `<div class="insmatch ${ok ? 'ok' : 'no'}"><b>${ok ? '✓' : '✗'}</b> ${k}: ${esc(v)}${ok ? '' : ` <span class="muted">(best: ${esc(k === 'Water' ? best.water : k === 'Moon' ? best.moon : best.tide.toLowerCase())})</span>`}</div>`).join('')}</div>` : ''}
+      ${cards.join('')}
+      <p class="muted small center pad">Based on your own catch log and model data (tides, water temperature, wind). Patterns from a few fish can be chance.</p>`;
+    el.querySelectorAll('[data-sp]').forEach(b => b.onclick = () => { S.insSp = b.dataset.sp || null; renderLog(); });
+  }
+
   // -------------------------------------------------------------- log view
   function renderLog() {
     $('tabCatches').classList.toggle('on', S.logTab === 'catches');
     $('tabTrips').classList.toggle('on', S.logTab === 'trips');
+    $('tabIns').classList.toggle('on', S.logTab === 'ins');
     $('tabCatches').textContent = `Catches (${myCatches().length})`;
     $('tabTrips').textContent = `Trips (${myTrips().length})`;
     const el = $('logList');
+    if (S.logTab === 'ins') { renderInsights(el); return; }
     if (S.logTab === 'catches') {
       const cs = myCatches();
       el.innerHTML = cs.length ? cs.map(c => `<div class="item"><h3>🐟 ${esc(c.species)}${c.kg ? ' · ' + c.kg + ' kg' : ''}</h3>
@@ -1449,6 +1793,7 @@
   }
   $('tabCatches').onclick = () => { S.logTab = 'catches'; renderLog(); };
   $('tabTrips').onclick = () => { S.logTab = 'trips'; renderLog(); };
+  $('tabIns').onclick = () => { S.logTab = 'ins'; renderLog(); };
   $('btnCsv').onclick = () => copyText(IF.csv(myCatches()), 'Catches copied. Paste them into Excel or an email.');
   $('btnCatchLog').onclick = catchDialog;
 
@@ -1458,6 +1803,8 @@
     const b = S.bathy ? IF.bathyGeom(S.bathy) : null;
     $('settings').innerHTML = `
     ${S.installEvt ? `<div class="card"><h2>Install the app</h2><p>Put Ora Tautai on your home screen so it opens full screen, like any other app.</p><button class="btn" id="sInstall">Install Ora Tautai</button></div>` : ''}
+    <div class="card set"><h2>Ready for offline</h2><p class="muted small">Out of mobile range the app runs on what is saved on this phone. Tap this at home on Wi-Fi before each trip.</p>
+      ${offlineRows()}<button class="btn" id="sOffline">Get ready for offline</button></div>
     <div class="card set"><div class="rowbtn"><h2>FADs &amp; marks (${ms.length})</h2><button class="btn" id="sAdd">+ Add by coordinates</button></div>
       <p class="muted small">Type the positions from your chartplotter, or long-press on the map.</p>
       ${ms.map(m => `<div class="mrow"><div><b>${esc(m.name)}</b><br>${{ fad: 'FAD', mark: 'Mark', hotspot: 'Hotspot' }[m.type]} · ${IF.fmtLat(m.lat)}, ${IF.fmtLon(m.lon)} · ${Math.round(m.radius)} m</div><button class="ghost" data-edit="${m.id}">Edit</button></div>`).join('') || '<p class="muted">No marks yet.</p>'}
@@ -1469,7 +1816,7 @@
       <label class="toggle">Zone alerts (vibrate + banner)<input type="checkbox" id="sAlerts" ${s.alerts ? 'checked' : ''}></label>
       <label class="toggle">Alert beep<input type="checkbox" id="sBeep" ${s.beep ? 'checked' : ''}></label>
       <label class="toggle">Online street map under the depth chart<input type="checkbox" id="sOnline" ${s.onlineMap ? 'checked' : ''}></label>
-      <p class="muted small">Turn the street map off offshore to use the saved depth chart only.</p>
+      <p class="muted small">With the street map off, or no internet, the app draws its own offline chart of the coast, reef and harbours.</p>
       ${S.gps.on ? '<button class="btn alt" id="sGpsOff">Turn GPS off</button>' : ''}</div>
     <div class="card set"><h2>Data</h2>
       <div class="mrow"><div><b>Conditions</b><br>${S.fetchedAt ? 'Updated ' + new Date(S.fetchedAt).toLocaleString() : 'Not loaded'}</div><button class="ghost" id="sRefresh">Refresh</button></div>
@@ -1486,10 +1833,11 @@
     $('sBeep').onchange = e => { s.beep = e.target.checked; saveSettings(); unlockAudio(); };
     $('sOnline').onchange = e => {
       s.onlineMap = e.target.checked; saveSettings(); renderBathy();
-      if (map) { if (s.onlineMap) tiles.addTo(map); else map.removeLayer(tiles); drawBathyLayer(); }
+      if (map) { if (s.onlineMap) tiles.addTo(map); else map.removeLayer(tiles); drawBathyLayer(); drawChart(); }
     };
     $('sKey').onchange = e => { s.omKey = e.target.value.trim(); saveSettings(); loadConditions(); };
     $('sAdd').onclick = () => markDialog(null);
+    $('sOffline').onclick = getReadyOffline; countTiles();
     $('settings').querySelectorAll('[data-edit]').forEach(x => x.onclick = () => markDialog(S.marks.find(m => m.id === x.dataset.edit)));
     $('sShare').onclick = () => copyText(JSON.stringify({ islandFisherMarks: ms }), 'Marks copied. Send them to your crew, who can use Import marks.');
     $('sImport').onclick = importDialog;
@@ -1534,6 +1882,7 @@
 
   // ----------------------------------------------------------------- buttons
   $('btnStrike').onclick = logStrike;
+  $('btnMob').onclick = pressMob;
   $('btnTrip').onclick = () => { if (S.trip) confirmDlg('Stop this trip and save it?', stopTrip, 'Stop trip'); else startTrip(); };
   $('btnCenter').onclick = () => {
     S.follow = true; startGps();
@@ -1615,6 +1964,8 @@
       renderCond();
       loadConditions();
       loadBathy(false);
+      loadChart();
+      if (S.mob) { startGps(); mobStart(); }
       setInterval(() => { if (S.view === 'cond' && S.cond) renderCond(); }, 5 * 60000);
     };
     OTA.onChange(st => {

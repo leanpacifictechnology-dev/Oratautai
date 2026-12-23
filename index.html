@@ -10,7 +10,7 @@
 <link rel="icon" href="icons/icon-192.png">
 <link rel="apple-touch-icon" href="icons/icon-192.png">
 <link rel="stylesheet" href="vendor/leaflet.css">
-<link rel="stylesheet" href="css/app.css?v=1.0.7">
+<link rel="stylesheet" href="css/app.css?v=1.0.8">
 </head>
 <body>
 <header id="top">
@@ -36,6 +36,7 @@
     <div id="hud" class="hud"></div>
     <div class="mapleft"><div id="oceanLegend" class="oclegend hidden"></div><div id="planCard" class="plancard"></div></div>
     <div class="mapright">
+      <button class="fab small mob" id="btnMob" title="Man overboard: marks this spot, sounds the alarm and steers you back">MOB</button>
       <button class="fab small cap" id="btnPlan" title="Today's plan"><span class="ic">📅</span><span class="cp">Plan</span></button>
       <button class="fab small cap" id="btnLayers" title="Map layers: current edges, arrows, water temperature"><span class="ic">≋</span><span class="cp">Layers</span></button>
       <button class="fab small cap hidden" id="btnKey" title="Map key"><span class="ic">ⓘ</span><span class="cp">Key</span></button>
@@ -55,7 +56,8 @@
     <div class="tabs2">
       <button id="tabCatches" class="on">Catches</button>
       <button id="tabTrips">Trips</button>
-      <button id="btnCsv" class="ghost">Copy CSV</button>
+      <button id="tabIns">Insights</button>
+      <button id="btnCsv" class="ghost" title="Copy catches as CSV">CSV</button>
     </div>
     <div id="logList" class="list"></div>
     <button class="fab big floating" id="btnCatchLog">🐟 Log catch</button>
@@ -84,9 +86,9 @@
 
 <script src="vendor/leaflet.js"></script>
 <script src="vendor/suncalc.js"></script>
-<script src="js/config.js?v=1.0.7"></script>
-<script src="js/core.js?v=1.0.7"></script>
-<script src="js/account.js?v=1.0.7"></script>
-<script src="js/app.js?v=1.0.7"></script>
+<script src="js/config.js?v=1.0.8"></script>
+<script src="js/core.js?v=1.0.8"></script>
+<script src="js/account.js?v=1.0.8"></script>
+<script src="js/app.js?v=1.0.8"></script>
 </body>
 </html>

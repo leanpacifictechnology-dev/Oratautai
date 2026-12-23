@@ -358,3 +358,50 @@ body.gated #nav,body.gated #top{visibility:hidden}
 .vbadge{display:inline-block;margin-left:6px;padding:1px 7px;border-radius:9px;font-size:11px;background:#1f7a4d;color:#fff}
 .dacts{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
 .dacts .btn{flex:1 1 140px}
+
+/* man overboard */
+.fab.mob{background:#dc2626;color:#fff;font-size:15px;letter-spacing:.5px;border:3px solid #fff}
+.fab.small.mob.on{background:#dc2626;color:#fff;animation:mobpulse 1s infinite}
+@keyframes mobpulse{50%{box-shadow:0 0 0 8px #dc262655}}
+.mobcard{background:#dc2626;color:#fff;border-radius:14px;padding:10px 12px;box-shadow:0 3px 12px #0006;margin-bottom:6px}
+.mobh{font-weight:900;letter-spacing:.5px;display:flex;justify-content:space-between;align-items:center}
+.mobh span{font-weight:700;font-size:13px;opacity:.9}
+.mobrow{display:flex;gap:12px;align-items:baseline;margin-top:4px;font-size:16px}
+.mobrow .big{font-size:26px}
+.mobpos{font-size:14px;margin-top:2px;font-variant-numeric:tabular-nums}
+.mobpos i{opacity:.85}
+.mobdrift{font-size:13px;margin-top:4px;background:#0002;border-radius:8px;padding:4px 8px}
+.mobbtns{display:flex;gap:6px;margin-top:8px}
+.mobbtns button{flex:1;border:2px solid #fff;background:transparent;color:#fff;font-weight:800;border-radius:10px;padding:7px 4px;font-size:14px}
+.mobbtns button:first-child{background:#fff;color:#dc2626}
+.mobmk{width:44px;height:44px;border-radius:50%;background:#dc2626;border:3px solid #fff;box-shadow:0 0 0 0 #dc2626aa;animation:mobring 1.4s infinite;display:flex;align-items:center;justify-content:center}
+.mobmk span{color:#fff;font-weight:900;font-size:11px}
+@keyframes mobring{70%{box-shadow:0 0 0 18px #dc262600}100%{box-shadow:0 0 0 0 #dc262600}}
+.mobdr{width:22px;height:22px;border-radius:50%;border:3px dashed #dc2626;background:#ffffffaa}
+.mobtxt{background:#fff5f5;border:1px solid #fecaca;border-radius:10px;padding:10px;font-size:15px;line-height:1.45}
+/* catch insights */
+.insf{display:flex;gap:6px;overflow-x:auto;padding:2px 0 10px}
+.insf button{flex:0 0 auto;border:1px solid var(--line);background:#fff;border-radius:18px;padding:6px 12px;font-weight:700;color:var(--muted)}
+.insf button.on{background:var(--ocean);border-color:var(--ocean);color:#fff}
+.insstats{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;text-align:center;margin-bottom:6px}
+.insstats b{display:block;font-size:22px;color:var(--ocean)}
+.insstats span{font-size:11.5px;color:var(--muted)}
+.insrow{display:grid;grid-template-columns:minmax(0,1.3fr) 1fr 28px;gap:8px;align-items:center;padding:4px 0;font-size:14px}
+.insrow.top .insl{font-weight:800}
+.insl{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.insbar{height:10px;background:var(--foam);border-radius:5px;overflow:hidden}
+.insbar i{display:block;height:100%;background:var(--sea);border-radius:5px}
+.insrow.top .insbar i{background:var(--ocean)}
+.insn{text-align:right;font-weight:700;font-variant-numeric:tabular-nums}
+.insmatch{padding:5px 0;font-size:14.5px}
+.insmatch.ok b{color:#1b8e3e}.insmatch.no b{color:#c62828}
+.mapright .fab.mob{width:56px;height:56px}
+
+/* offline chart + ready-for-offline card */
+.chlbl{text-align:center;font-size:11px;font-weight:700;color:#5b4a2a;text-shadow:0 0 3px #efe4c4,0 0 3px #efe4c4;white-space:nowrap}
+.chlbl.town{font-size:13px;font-weight:800}
+.chlbl.harbour{color:#0b3a5b;text-shadow:0 0 3px #fff,0 0 3px #fff}
+.offrow{display:flex;gap:8px;align-items:flex-start;padding:6px 0;border-bottom:1px solid var(--line);font-size:14px}
+.offrow:last-of-type{border-bottom:0;margin-bottom:8px}
+.offok{flex:0 0 20px;height:20px;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;font-size:12px;font-weight:900;color:#fff}
+.offok.y{background:#1b8e3e}.offok.n{background:#c62828}.offok.i{background:var(--sea);font-style:italic}

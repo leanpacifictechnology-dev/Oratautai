@@ -405,3 +405,20 @@ body.gated #nav,body.gated #top{visibility:hidden}
 .offrow:last-of-type{border-bottom:0;margin-bottom:8px}
 .offok{flex:0 0 20px;height:20px;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;font-size:12px;font-weight:900;color:#fff}
 .offok.y{background:#1b8e3e}.offok.n{background:#c62828}.offok.i{background:var(--sea);font-style:italic}
+/* fish finder */
+.spotpin{width:42px;height:42px;border-radius:50%;background:#f6c453;border:3px solid #0b3a5b;box-shadow:0 2px 8px #0007;display:flex;flex-direction:column;align-items:center;justify-content:center;line-height:1;color:#0b3a5b}
+.spotpin b{font-size:17px;font-weight:900}.spotpin i{font-style:normal;font-size:9.5px;font-weight:800;opacity:.85}
+.spotpin.s1{background:#ffd23f;border-color:#b45309;animation:spotring 1.8s infinite}
+.spotpin.s2{background:#fde68a}.spotpin.s3{background:#fef3c7}
+@keyframes spotring{60%{box-shadow:0 0 0 12px #ffd23f00}0%{box-shadow:0 0 0 0 #ffd23faa}}
+.spotn{display:inline-flex;width:22px;height:22px;border-radius:50%;align-items:center;justify-content:center;background:#ffd23f;color:#0b3a5b;font-size:13px;font-weight:900;border:2px solid #b45309;flex:0 0 22px}
+.spotn.s2{background:#fde68a;border-color:#0b3a5b}.spotn.s3{background:#fef3c7;border-color:#0b3a5b}
+.tchips{display:flex;gap:5px;overflow-x:auto;padding:4px 0 6px;scrollbar-width:none}
+.tchips button{flex:0 0 auto;border:1px solid var(--line);background:#fff;border-radius:16px;padding:4px 10px;font-size:13px;font-weight:700;color:var(--muted)}
+.tchips button.on{background:var(--ocean);border-color:var(--ocean);color:#fff}
+.pspot{display:flex;align-items:center;gap:8px;width:100%;text-align:left;border:0;background:transparent;padding:5px 0;font-size:14px;border-top:1px solid var(--line)}
+.pspot span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pspot i,.ptime i{font-style:normal;color:#fff;font-weight:800;font-size:11.5px;border-radius:9px;padding:1px 6px}
+.ptime{white-space:nowrap;font-weight:600}.ptime.on{font-weight:900}
+.repnotes.against li{color:#b42318}
+.fishcard .btn{width:100%;margin-top:8px}

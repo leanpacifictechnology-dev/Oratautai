@@ -186,7 +186,8 @@
       $('backToday').onclick = () => { S.sel = null; renderCond(); };
       return;
     }
-    $('dayDetail').innerHTML = dayHtml(day);
+    $('dayDetail').innerHTML = fishCardHtml(day) + dayHtml(day);
+    bindFishCard(day);
     const tg = $('toggleHrs'); if (tg) tg.onclick = () => { S.allHours = !S.allHours; renderCond(); };
   }
 
@@ -414,12 +415,18 @@
   /** The plan for the day selected (same day as the Conditions tab). */
   function plan() {
     const d = selDay(); if (!d) return null;
-    return { d, rec: IF.recommend(d, myMarks(), R(), S.settings) };
+    const pl = { d, rec: IF.recommend(d, myMarks(), R(), S.settings), fish: null, focus: null };
+    if (OTA.isPro()) {
+      pl.fish = fishFinder(d);
+      const top = pl.fish && pl.fish.spots[0];
+      if (top) pl.focus = IF.bearingFrom(R().clat, R().clon, top.lat, top.lon);
+    }
+    return pl;
   }
   const SECTOR = 55; // degrees either side of the leeward bearing
   function renderBathy() {
     const b = S.bathy; if (!b) return;
-    const pl = OTA.isPro() && trollOn() ? plan() : null, lee = pl && pl.rec.lee != null ? pl.rec.lee : null, light = !pl || pl.rec.light;
+    const pl = OTA.isPro() && trollOn() ? plan() : null, lee = pl ? (pl.focus != null ? pl.focus : pl.rec.lee) : null, light = !pl || (pl.focus == null && pl.rec.light);
     const r = R();
     const g = IF.bathyGeom(b), px = 1; // 1 px per cell; the map smooths it when zoomed
     const cv = document.createElement('canvas'); cv.width = g.cols * px; cv.height = g.rows * px;
@@ -691,6 +698,8 @@
       else S.oceanErr = 'Could not load current data. You need internet the first time.';
     }
     S.oceanLoading = false; drawOcean();
+    spotsCache = null;
+    if (OTA.isPro()) { renderBathy(); if (S.view === 'map' && map) drawPlan(plan()); if (S.view === 'cond') renderCond(); }
   }
   function oceanHour() {
     const d = selDay(); if (!d) return now();
@@ -880,7 +889,8 @@
   function layersDialog() {
     const Ls = S.settings.layers || (S.settings.layers = { edges: false, arrows: false, sst: false, depth: true });
     openDlg(`<h2>Map layers</h2>
-      <label class="toggle big"><span><b>🎣 Troll zone</b><br><span class="muted small">The day's best stretch of the wahoo wall (sheltered side) in green, with a "Troll here" marker, plus green troll lines offshore along current edges and temperature breaks.</span></span><input type="checkbox" id="lyTroll" ${trollOn() ? 'checked' : ''}></label>
+      <label class="toggle big"><span><b>🎣 Troll zone</b><br><span class="muted small">The stretch of the wahoo wall nearest the best spot, in green, with a "Troll here" marker, plus green troll lines offshore along current edges and temperature breaks.</span></span><input type="checkbox" id="lyTroll" ${trollOn() ? 'checked' : ''}></label>
+      <label class="toggle big"><span><b>⭐ Best spots</b><br><span class="muted small">Numbered pins (1 = best) for the fish you pick. Tap a pin to see why and when.</span></span><input type="checkbox" id="lySpots" ${spotsOn() ? 'checked' : ''}></label>
       <label class="toggle big"><span><b>Names &amp; zones</b><br><span class="muted small">Show the names and strike-zone circles of your FADs and marks. Off = icons only; tap an icon to see it.</span></span><input type="checkbox" id="lyNames" ${(S.settings.layers || {}).names ? 'checked' : ''}></label>
       <label class="toggle big"><span><b>🐟 Past catches</b><br><span class="muted small">Every catch with a position. This trip's catches always show.</span></span><input type="checkbox" id="lyCatches" ${(S.settings.layers || {}).catches ? 'checked' : ''}></label>
       <label class="toggle big"><span><b>⚡ Past strikes</b><br><span class="muted small">Strikes from the last 30 days, to show where the bites cluster. This trip's strikes always show.</span></span><input type="checkbox" id="lyStrikes" ${(S.settings.layers || {}).strikes ? 'checked' : ''}></label>
@@ -892,9 +902,13 @@
       <div class="dlgacts"><button type="button" class="btn alt" id="lyRefresh">Refresh data</button><button type="button" class="btn" id="lyOk">Done</button></div>`, () => {
       const apply = () => {
         const want = { edges: $('lyEdges').checked, arrows: $('lyArrows').checked, sst: $('lySst').checked, depth: $('lyDepth').checked, strikes: $('lyStrikes').checked, names: $('lyNames').checked, catches: $('lyCatches').checked };
-        want.troll = $('lyTroll').checked;
+        want.troll = $('lyTroll').checked; want.spots = $('lySpots').checked;
         if (!!want.strikes !== !!Ls.strikes || !!want.names !== !!Ls.names || !!want.catches !== !!Ls.catches) {
           S.settings.layers = Object.assign({}, S.settings.layers, { strikes: want.strikes, names: want.names, catches: want.catches }); saveSettings(); renderMap();
+        }
+        if (want.spots !== spotsOn()) {
+          if (want.spots && !OTA.isPro()) { closeDlg(); OTA.requirePro('Best spots'); return; }
+          S.settings.layers = Object.assign({}, S.settings.layers, { spots: want.spots }); saveSettings(); renderMap();
         }
         if (want.depth !== depthOn()) { S.settings.layers = Object.assign({}, S.settings.layers, { depth: want.depth }); saveSettings(); drawContours(); }
         if (want.troll !== trollOn()) {
@@ -906,7 +920,7 @@
         S.settings.layers = Object.assign({}, S.settings.layers, want); saveSettings(); drawOcean();
         if (!was && layersOn() && map && map.getZoom() > 10) { S.follow = false; map.setView([R().clat, R().clon], 10); }
       };
-      ['lyTroll', 'lyNames', 'lyCatches', 'lyStrikes', 'lyEdges', 'lyArrows', 'lySst', 'lyDepth'].forEach(id => { $(id).onchange = apply; });
+      ['lyTroll', 'lySpots', 'lyNames', 'lyCatches', 'lyStrikes', 'lyEdges', 'lyArrows', 'lySst', 'lyDepth'].forEach(id => { $(id).onchange = apply; });
       $('lyRefresh').onclick = () => { loadOcean(true); closeDlg(); };
       $('lyOk').onclick = closeDlg;
     });
@@ -929,19 +943,20 @@
       $('pHide').onclick = () => { S.planOpen = false; drawPlan(plan()); };
       return;
     }
-    const { d, rec } = pl, h = rec.hour, r = R();
-    if (planDayShown !== d.date + '|' + rec.lee) { planDayShown = d.date + '|' + rec.lee; renderBathy(); }
+    const { d, rec } = pl, h = rec.hour, r = R(), ff = pl.fish, focus = pl.focus != null ? pl.focus : rec.lee;
+    if (planDayShown !== d.date + '|' + focus) { planDayShown = d.date + '|' + focus; renderBathy(); }
+    if (!S.ocean && !S.oceanLoading && !S.oceanErr && navigator.onLine) loadOcean();
     // "Troll here" label on the leeward wall
-    if (S.bathy && rec.lee != null && !rec.light) {
+    if (S.bathy && focus != null && (pl.focus != null || !rec.light)) {
       const b = S.bathy, g = IF.bathyGeom(b), band = IF.bandMask(b, S.settings.wahooMin, S.settings.wahooMax);
       let la = 0, lo = 0, n = 0;
       for (let i = 0; i < g.rows; i++) for (let j = 0; j < g.cols; j++) {
         if (!band[i * g.cols + j]) continue;
-        if (IF.angleDiff(IF.bearingFrom(r.clat, r.clon, b.lats[i], b.lons[j]), rec.lee) <= 12) { la += b.lats[i]; lo += b.lons[j]; n++; }
+        if (IF.angleDiff(IF.bearingFrom(r.clat, r.clon, b.lats[i], b.lons[j]), focus) <= 12) { la += b.lats[i]; lo += b.lons[j]; n++; }
       }
       S.trollPt = n ? [la / n, lo / n] : null;
     } else S.trollPt = null;
-    S.trollText = rec.light ? 'Light wind: troll any side of the wall' : `Troll the ${rec.side} wall`;
+    S.trollText = pl.focus != null ? `Troll the wall towards spot 1 (${IF.compass8(pl.focus)} side)` : rec.light ? 'Light wind: troll any side of the wall' : `Troll the ${rec.side} wall`;
     const arrow = (deg, cls) => deg == null ? '' : `<span class="parr ${cls}" style="transform:rotate(${deg}deg)">➤</span>`;
     const tag = d.rel === 0 ? 'Today' : d.rel < 0 ? `${-d.rel} d ago` : d.rel === 1 ? 'Tomorrow' : `+${d.rel} d`;
     const top = rec.ranked.slice(0, 3).map((p, i) => `<b class="rank r${i + 1}">${i + 1}</b>${esc(p.m.name.replace(/ FAD$/i, ''))}`).join(' ');
@@ -950,13 +965,17 @@
       L.marker(S.trollPt, { icon: L.divIcon({ className: '', iconSize: [108, 28], iconAnchor: [54, 14], html: '<div class="trollpin">🎣 Troll here</div>' }) })
         .on('click', () => toast((S.trollText || 'Troll the wall') + ` at ${S.settings.trollMin}–${S.settings.trollMax} kn, with a wire trace.`, true)).addTo(planLayer);
     }
+    drawSpots(ff);
     if (!S.planOpen) { card.className = 'plancard hidden'; return; }
     card.className = 'plancard';
     card.innerHTML = `<div class="prow"><button id="pPrev" aria-label="Previous day">‹</button><b id="pTitle">${tag} · ${IF.dayLabel(d.date)}</b><button id="pNext" aria-label="Next day">›</button><button class="hidebtn" id="pHide" aria-label="Hide">✕</button></div>
       <div class="prow2"><span class="pdot" style="background:${IF.scoreColor(d.score)}">${d.score}</span> Best ${IF.hhmm(d.bestStart)}–${IF.hhmm(d.bestEnd)}</div>
       ${h ? `<div class="prow2">Wind ${arrow(h.windDir != null ? IF.norm(h.windDir + 180) - 90 : null, 'w')} ${h.wind != null ? Math.round(h.wind) + ' kn ' + IF.compass(h.windDir) : '–'} · Current ${arrow(h.curDir != null ? h.curDir - 90 : null, 'c')} ${h.cur != null ? h.cur.toFixed(1) + ' kn' : '–'}</div>` : ''}
-      <div class="prow2"><i class="gsw"></i>${rec.light ? 'Light wind: troll any side of the wall' : `Troll the <b>${rec.side}</b> wall (green)`}</div>
-      ${top ? `<div class="prow2">FADs: ${top}</div>` : ''}`;
+      ${ff ? targetChips('pTargets') + spotsHtml(ff, 'pspots') : `<div class="prow2"><i class="gsw"></i>${rec.light ? 'Light wind: troll any side of the wall' : `Troll the <b>${rec.side}</b> wall (green)`}</div>
+      ${top ? `<div class="prow2">FADs: ${top}</div>` : ''}`}`;
+    if (ff) { bindTargetChips('pTargets'); bindSpotList(card, ff); }
+    // just opened from "Show spots": keep the pins in view while the data finishes loading
+    if (ff && S.fitSpotsUntil > Date.now() && spotsCache && S.fitKey !== spotsCache.key) { S.fitKey = spotsCache.key; setTimeout(() => fitSpots(ff), 60); }
     const days = S.cond ? S.cond.days : [];
     const idx = days.indexOf(d);
     $('pHide').onclick = () => { S.planOpen = false; drawPlan(plan()); };
@@ -1742,6 +1761,112 @@
       ${cards.join('')}
       <p class="muted small center pad">Based on your own catch log and model data (tides, water temperature, wind). Patterns from a few fish can be chance.</p>`;
     el.querySelectorAll('[data-sp]').forEach(b => b.onclick = () => { S.insSp = b.dataset.sp || null; renderLog(); });
+  }
+
+  // ---------------------------------------------------------- fish finder
+  // Puts the best spots on the map for the chosen fish, with the best times (js/spots.js does the scoring).
+  const spotsOn = () => (S.settings.layers || {}).spots !== false;
+  const TARGETS = [['all', 'All'], ['wahoo', 'Wahoo'], ['tuna', 'Tuna'], ['mahi', 'Mahi mahi'], ['marlin', 'Marlin'], ['sail', 'Sailfish']];
+  let spotsCache = null;
+  function catchInputs() {
+    return myCatches().filter(c => c.lat != null).map(c => {
+      const f = catchFacts(c);
+      return { lat: c.lat, lon: c.lon, t: c.t, real: IF.toReal(c.t, off()), species: c.species, moon: f.moon || null, tide: f.tide || null, time: f.time || null, sst: f.sst != null ? f.sst : null };
+    });
+  }
+  function fishFinder(d) {
+    if (!d || !S.cond || !window.OTS) return null;
+    const times = OTS.bestTimes(S.cond.days, d);
+    let w = d.rel === 0 ? times.find(x => x.end > now()) || null : null;
+    if (!w) w = times.slice().sort((a, b) => b.score - a.score)[0] || null;
+    const t = w ? w.start + IF.H : d.date + 7 * IF.H;
+    const target = S.settings.target || 'all';
+    const key = [d.date, t, target, S.bathy ? S.bathy.z.length : 0, S.ocean ? S.ocean.fetched : 0, S.catches.length, S.marks.length, S.strikes.length,
+      S.settings.wahooMin, S.settings.wahooMax, S.chart ? 1 : 0].join('|');
+    if (spotsCache && spotsCache.key === key) return spotsCache.v;
+    const res = OTS.findSpots({
+      r: R(), day: d, days: S.cond.days, t, bathy: S.bathy, ocean: S.ocean ? IF.oceanAt(S.ocean, t) : null,
+      marks: myMarks(), catches: catchInputs(), strikes: S.strikes.filter(k => !k.regionId || k.regionId === R().id),
+      settings: S.settings, target, labels: S.chart ? S.chart.labels : [], timeBucket: catchFacts({ t }).time || null
+    });
+    const v = Object.assign(res, { times, w, t, target });
+    spotsCache = { key, v };
+    return v;
+  }
+  const tName = k => (TARGETS.find(x => x[0] === k) || TARGETS[0])[1];
+  function setTarget(k) { S.settings.target = k; saveSettings(); spotsCache = null; renderBathy(); if (S.view === 'map') drawPlan(plan()); if (S.view === 'cond') renderCond(); }
+  const targetChips = id => `<div class="tchips" id="${id}">${TARGETS.map(([k, n]) => `<button type="button" data-t="${k}" class="${(S.settings.target || 'all') === k ? 'on' : ''}">${n}</button>`).join('')}</div>`;
+  function bindTargetChips(id) { const el = $(id); if (el) el.querySelectorAll('[data-t]').forEach(b => b.onclick = () => setTarget(b.dataset.t)); }
+  const spotNum = n => `<b class="spotn s${n}">${n}</b>`;
+  function spotSheet(p, ff) {
+    const w = ff.w, fromMe = S.gps.pos ? ` · ${fmtNm(IF.distM(S.gps.pos.lat, S.gps.pos.lon, p.lat, p.lon))} ${IF.compass(IF.bearingTo(S.gps.pos.lat, S.gps.pos.lon, p.lat, p.lon))} of you` : '';
+    openDlg(`<h2>${spotNum(p.n)} ${esc(p.name)}</h2>
+      <p><span class="pdot" style="background:${IF.scoreColor(p.score)}">${p.score}</span> <b>Spot score for ${esc(tName(ff.target).toLowerCase() === 'all' ? 'game fish' : tName(ff.target).toLowerCase())}</b>${w ? `<br>Best time <b>${IF.hhmm(w.start)}–${IF.hhmm(w.end)}</b>` : ''}</p>
+      <h3 class="rephd">Why here</h3><ul class="repnotes">${p.why.map(x => `<li>${esc(x)}</li>`).join('') || '<li>Best of the water around the island right now</li>'}</ul>
+      ${p.against.length ? `<ul class="repnotes against">${p.against.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}
+      ${w ? `<h3 class="rephd">Why then</h3><ul class="repnotes">${w.why.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}
+      <p class="muted small">${IF.fmtDDM(p.lat, p.lon)}${p.depth != null ? ` · about ${Math.round(p.depth)} m deep` : ''}${fromMe}</p>
+      <div class="dlgacts"><button type="button" class="btn alt" id="spCopy">Copy position</button><button type="button" class="btn" id="spGo">🧭 Go to</button></div>
+      <button type="button" class="ghost" id="spClose">Close</button>`, () => {
+      $('spClose').onclick = closeDlg;
+      $('spCopy').onclick = () => copyText(IF.fmtDDM(p.lat, p.lon), 'Position copied');
+      $('spGo').onclick = () => { closeDlg(); show('map'); startNav(p.lat, p.lon, 'Spot ' + p.n + ': ' + p.name); };
+    });
+  }
+  /** Zoom the map so all the spots sit above the plan card. */
+  function fitSpots(ff) {
+    if (!map || !ff || !ff.spots.length) return;
+    S.follow = false;
+    const ll = ff.spots.map(p => [p.lat, p.lon]);
+    if (S.gps.pos) ll.push([S.gps.pos.lat, S.gps.pos.lon]);
+    // the clear area: below the top bar, above the plan card, left of the button column
+    const box = map.getContainer().getBoundingClientRect(), card = $('planCard');
+    const top = 110, left = 30, right = box.width - 80;
+    const cardTop = S.planOpen && card && !card.classList.contains('hidden') ? card.getBoundingClientRect().top - box.top : box.height - 150;
+    const bottom = Math.max(top + 120, cardTop - 30);
+    const bounds = L.latLngBounds(ll), size = map.getSize();
+    const z = Math.min(13, map.getBoundsZoom(bounds, false, L.point(size.x - (right - left), size.y - (bottom - top))));
+    const c = map.project(bounds.getCenter(), z), target = L.point((left + right) / 2, (top + bottom) / 2);
+    map.setView(map.unproject(c.add(size.divideBy(2)).subtract(target), z), z, { animate: false });
+  }
+  function drawSpots(ff) {
+    if (!ff || !spotsOn()) return;
+    ff.spots.forEach(p => L.marker([p.lat, p.lon], {
+      zIndexOffset: 900 - p.n,
+      icon: L.divIcon({ className: '', iconSize: [42, 42], iconAnchor: [21, 21], html: `<div class="spotpin s${p.n}"><b>${p.n}</b><i>${p.score}</i></div>` })
+    }).on('click', () => spotSheet(p, ff)).addTo(planLayer));
+  }
+  function spotsHtml(ff, cls) {
+    if (!ff) return '';
+    const times = ff.times.map(x => `<span class="ptime${x === ff.w ? ' on' : ''}">${IF.hhmm(x.start)}–${IF.hhmm(x.end)} <i style="background:${IF.scoreColor(x.score)}">${x.score}</i></span>`).join(' ');
+    const list = ff.spots.map(p => `<button type="button" class="pspot" data-n="${p.n}">${spotNum(p.n)}<span>${esc(p.name)}</span><i style="background:${IF.scoreColor(p.score)}">${p.score}</i></button>`).join('');
+    const gaps = [];
+    if (!ff.hasDepth) gaps.push('depth map');
+    if (!ff.hasOcean) gaps.push('currents and water temperature');
+    return `<div class="${cls}"><div class="prow2">⏱ Best times: ${times || '–'}</div>${list || '<div class="prow2 muted">No spots yet: waiting for data.</div>'}
+      ${gaps.length ? `<div class="prow2 muted small">Still loading: ${gaps.join(', ')}. Spots get sharper once they are in.</div>` : ''}
+      ${!ff.catchesUsed ? '<div class="prow2 muted small">Log your catches with GPS and the spots learn from them.</div>' : ''}</div>`;
+  }
+  function bindSpotList(root, ff) {
+    root.querySelectorAll('.pspot').forEach(b => b.onclick = () => {
+      const p = ff.spots[+b.dataset.n - 1]; if (!p) return;
+      if (S.view !== 'map') show('map');
+      fitSpots(ff);
+      spotSheet(p, ff);
+    });
+  }
+  /** "Where and when to fish" card at the top of the Conditions day page. */
+  function fishCardHtml(d) {
+    if (!pro()) return '';
+    const ff = fishFinder(d); if (!ff) return '';
+    return `<div class="card fishcard"><h2>Where and when to fish</h2>${targetChips('cTargets')}${spotsHtml(ff, 'fcbody')}
+      <button type="button" class="btn alt" id="cShowMap">Show spots on the map</button></div>`;
+  }
+  function bindFishCard(d) {
+    if (!$('cTargets')) return;
+    bindTargetChips('cTargets');
+    const ff = fishFinder(d); if (ff) bindSpotList($('dayDetail'), ff);
+    $('cShowMap').onclick = () => { S.planOpen = true; S.fitSpotsUntil = Date.now() + 20000; S.fitKey = null; show('map'); };
   }
 
   // -------------------------------------------------------------- log view

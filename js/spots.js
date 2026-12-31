@@ -9,14 +9,17 @@
   const IF = root.IF;
   const H = 3600000, M = 60000;
 
-  /** Weights per target fish. fad / wall / slope add to 1 (structure); edge = share of water score from breaks and edges. */
+  /** Weights per target fish. Structure parts add to 1:
+   *  fad = on the FAD; halo = the ring 1-5 km beyond a FAD (where the bigger fish usually are);
+   *  line = the same distance from land as the FADs, all round the island; deep = 1000-3000 m water;
+   *  wall = the wahoo depth band; slope = steep drop-offs. edge = share of the water score from breaks and edges. */
   const PROFILES = {
-    all:    { name: 'Any game fish', fad: 0.40, wall: 0.35, slope: 0.25, sst: [24.5, 28.5], edge: 0.55 },
-    wahoo:  { name: 'Wahoo',         fad: 0.20, wall: 0.60, slope: 0.20, sst: [24.5, 27.5], edge: 0.45 },
-    tuna:   { name: 'Tuna',          fad: 0.60, wall: 0.10, slope: 0.30, sst: [25.0, 28.5], edge: 0.65 },
-    mahi:   { name: 'Mahi mahi',     fad: 0.65, wall: 0.05, slope: 0.30, sst: [25.0, 28.5], edge: 0.70 },
-    marlin: { name: 'Marlin',        fad: 0.25, wall: 0.15, slope: 0.60, sst: [25.5, 29.5], edge: 0.60 },
-    sail:   { name: 'Sailfish',      fad: 0.30, wall: 0.25, slope: 0.45, sst: [25.0, 28.5], edge: 0.60 }
+    all:    { name: 'Any game fish', fad: 0.25, halo: 0.20, line: 0.15, deep: 0.15, wall: 0.15, slope: 0.10, sst: [24.5, 28.5], edge: 0.55 },
+    wahoo:  { name: 'Wahoo',         fad: 0.10, halo: 0.10, line: 0.15, deep: 0.05, wall: 0.45, slope: 0.15, sst: [24.5, 27.5], edge: 0.45 },
+    tuna:   { name: 'Tuna',          fad: 0.35, halo: 0.25, line: 0.15, deep: 0.10, wall: 0.05, slope: 0.10, sst: [25.0, 28.5], edge: 0.65 },
+    mahi:   { name: 'Mahi mahi',     fad: 0.45, halo: 0.20, line: 0.15, deep: 0.10, wall: 0.00, slope: 0.10, sst: [25.0, 28.5], edge: 0.70 },
+    marlin: { name: 'Marlin',        fad: 0.10, halo: 0.25, line: 0.15, deep: 0.25, wall: 0.05, slope: 0.20, sst: [25.5, 29.5], edge: 0.60 },
+    sail:   { name: 'Sailfish',      fad: 0.15, halo: 0.25, line: 0.15, deep: 0.15, wall: 0.10, slope: 0.20, sst: [25.0, 28.5], edge: 0.60 }
   };
   /** Which profile a logged species belongs to. */
   function speciesKey(name) {
@@ -146,8 +149,19 @@
       const depth = o.bathy ? IF.depthAt(o.bathy, lat, lon) : null;
       if (o.bathy && (depth == null || depth < 60)) continue; // land, lagoon, reef top
       // structure
-      let fad = 0, fadM = null, fadD = null;
-      fads.forEach(f => { const d = IF.distM(lat, lon, f.lat, f.lon), v = Math.exp(-((d / 1500) ** 2)); if (v > fad) { fad = v; fadM = f; fadD = d; } });
+      // FADs: on the FAD, the big-fish ring beyond it, and the same distance offshore all round the island
+      const dc = IF.distM(lat, lon, r.clat, r.clon);
+      let fad = 0, fadM = null, fadD = null, halo = 0, haloM = null, haloD = null, line = 0, lineM = null;
+      fads.forEach(f => {
+        const d = IF.distM(lat, lon, f.lat, f.lon), fc = IF.distM(f.lat, f.lon, r.clat, r.clon);
+        const v = Math.exp(-((d / 800) ** 2));
+        if (v > fad) { fad = v; fadM = f; fadD = d; }
+        let hv = d < 1000 ? 0 : d < 2000 ? (d - 1000) / 1000 : d <= 4500 ? 1 : Math.max(0, 1 - (d - 4500) / 2000);
+        if (dc < fc) hv *= 0.6; // beyond the FAD (further from land) is best
+        if (hv > halo) { halo = hv; haloM = f; haloD = d; }
+        const lv = Math.exp(-(((dc - fc) / 1500) ** 2));
+        if (lv > line) { line = lv; lineM = f; }
+      });
       let wall = 0, slope = 0, slopeV = 0;
       if (depth != null) {
         wall = depth >= wMin && depth <= wMax ? 1 : clamp01(1 - Math.min(Math.abs(depth - wMin), Math.abs(depth - wMax)) / 150);
@@ -157,7 +171,11 @@
         slope = clamp01(slopeV / 250);
       }
       const hasDepth = depth != null;
-      const structure = hasDepth ? P.fad * fad + P.wall * wall + P.slope * slope : fad;
+      // game fish water out to the 3000 m line
+      const deep = !hasDepth ? 0 : depth < 300 ? 0 : depth < 1000 ? (depth - 300) / 700 : depth <= 3000 ? 1 : Math.max(0, 1 - (depth - 3000) / 600);
+      const structure = hasDepth
+        ? P.fad * fad + P.halo * halo + P.line * line + P.deep * deep + P.wall * wall + P.slope * slope
+        : (P.fad * fad + P.halo * halo + P.line * line) / Math.max(0.01, P.fad + P.halo + P.line);
       // water
       const wa = waterAt(o.ocean, lat, lon);
       const sst = wa && wa.sst != null ? wa.sst : (hourNow && hourNow.sst != null ? hourNow.sst : null);
@@ -191,19 +209,26 @@
       const parts = [[0.40, structure], [0.30, water], [0.25, hist], [0.05, cur]].filter(p => p[1] != null);
       const wsum = parts.reduce((a, p) => a + p[0], 0);
       const total = wsum ? parts.reduce((a, p) => a + p[0] * p[1], 0) / wsum : 0;
-      res.push({ lat, lon, depth, fad, fadM, fadD, wall, slope, slopeV, sst, sstFit, edge, tg: wa ? wa.tg : null, spd, hist, near, alike, score: Math.round(100 * total) });
+      res.push({ lat, lon, depth, dc, halo, haloM, haloD, line, lineM, deep, fad, fadM, fadD, wall, slope, slopeV, sst, sstFit, edge, tg: wa ? wa.tg : null, spd, hist, near, alike, score: Math.round(100 * total) });
     }
     res.sort((a, b) => b.score - a.score);
     const spots = [];
     for (const p of res) {
       if (spots.length >= 3) break;
       if (spots.some(q => IF.distM(p.lat, p.lon, q.lat, q.lon) < 3500)) continue;
+      // at most two of the three spots round the same FAD, so there is always a real alternative
+      const tie = p.fad > 0.6 && p.fadM ? p.fadM.id || p.fadM.name : p.halo >= 0.7 && p.haloM ? p.haloM.id || p.haloM.name : null;
+      if (tie && spots.filter(q => q.tie === tie).length >= 2) continue;
+      p.tie = tie;
       spots.push(p);
     }
     spots.forEach((p, i) => {
       p.n = i + 1;
       const why = [], against = [];
       if (p.fad > 0.5 && p.fadM) why.push(p.fadD < 150 ? `Right on ${p.fadM.name}: FADs hold bait and fish` : `${Math.round(p.fadD)} m from ${p.fadM.name}`);
+      if (p.halo >= 0.7 && p.haloM) why.push(`Big-fish zone: ${(p.haloD / 1000).toFixed(1)} km beyond ${p.haloM.name}`);
+      if (p.line >= 0.7 && p.fad < 0.5 && p.lineM) why.push(`Same distance offshore as ${p.lineM.name} (${(p.dc / 1000).toFixed(1)} km from the island centre)`);
+      if (p.deep >= 0.8 && p.depth != null && p.wall < 0.8) why.push(`Deep water, about ${Math.round(p.depth)} m: bigger fish range out to the 3000 m line`);
       if (p.wall >= 0.8 && p.depth != null) why.push(`On the ${wMin}–${wMax} m wahoo wall (about ${Math.round(p.depth)} m)`);
       if (p.slope >= 0.6) why.push(`Steep drop-off: about ${Math.round(p.slopeV)} m per km`);
       if (p.edge != null && p.edge >= 0.45) why.push(p.tg != null && p.tg * 10 >= 0.15 ? `Temperature break about ${(p.tg * 10).toFixed(1)} °C per 10 km: bait gathers along it` : 'Current edge: bait gathers where currents meet');
@@ -216,9 +241,10 @@
       else if (p.spd != null && p.spd < 0.15) against.push('Very little current');
       p.why = why; p.against = against;
       if (p.fad > 0.6 && p.fadM) p.name = p.fadM.name;
+      else if (p.halo >= 0.7 && p.haloM) p.name = `Off ${p.haloM.name.replace(/ FAD$/i, ' FAD')}, ${(p.haloD / 1000).toFixed(1)} km ${IF.compass(IF.bearingFrom(p.haloM.lat, p.haloM.lon, p.lat, p.lon))}`;
       else {
         const nl = nearestLabel(o.labels, p.lat, p.lon);
-        const what = p.wall >= 0.8 ? 'Wahoo wall' : p.slope >= 0.6 ? 'Drop-off' : p.edge != null && p.edge >= 0.45 ? 'Current edge' : 'Open water';
+        const what = p.wall >= 0.8 ? 'Wahoo wall' : p.slope >= 0.6 ? 'Drop-off' : p.edge != null && p.edge >= 0.45 ? 'Current edge' : p.line >= 0.7 ? 'FAD line' : p.deep >= 0.8 ? 'Deep water' : 'Open water';
         p.name = nl ? `${what}, ${(nl.d / 1000).toFixed(1)} km ${IF.compass(IF.bearingFrom(nl.l.lat, nl.l.lon, p.lat, p.lon))} of ${nl.l.n.replace(/ (Harbour|Port)$/, '')}` : what;
       }
     });

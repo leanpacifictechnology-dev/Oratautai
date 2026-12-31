@@ -890,7 +890,6 @@
     const Ls = S.settings.layers || (S.settings.layers = { edges: false, arrows: false, sst: false, depth: true });
     openDlg(`<h2>Map layers</h2>
       <label class="toggle big"><span><b>🎣 Troll zone</b><br><span class="muted small">A green troll area round each best spot, the wahoo wall nearest spot 1 in green, with a "Troll here" marker, plus green troll lines offshore along current edges and temperature breaks.</span></span><input type="checkbox" id="lyTroll" ${trollOn() ? 'checked' : ''}></label>
-      <label class="toggle big"><span><b>⭐ Best spots</b><br><span class="muted small">Numbered pins (1 = best) for trolling pelagics. Tap a pin to see why and when.</span></span><input type="checkbox" id="lySpots" ${spotsOn() ? 'checked' : ''}></label>
       <label class="toggle big"><span><b>Names &amp; zones</b><br><span class="muted small">Show the names and strike-zone circles of your FADs and marks. Off = icons only; tap an icon to see it.</span></span><input type="checkbox" id="lyNames" ${(S.settings.layers || {}).names ? 'checked' : ''}></label>
       <label class="toggle big"><span><b>🐟 Past catches</b><br><span class="muted small">Every catch with a position. This trip's catches always show.</span></span><input type="checkbox" id="lyCatches" ${(S.settings.layers || {}).catches ? 'checked' : ''}></label>
       <label class="toggle big"><span><b>⚡ Past strikes</b><br><span class="muted small">Strikes from the last 30 days, to show where the bites cluster. This trip's strikes always show.</span></span><input type="checkbox" id="lyStrikes" ${(S.settings.layers || {}).strikes ? 'checked' : ''}></label>
@@ -902,13 +901,9 @@
       <div class="dlgacts"><button type="button" class="btn alt" id="lyRefresh">Refresh data</button><button type="button" class="btn" id="lyOk">Done</button></div>`, () => {
       const apply = () => {
         const want = { edges: $('lyEdges').checked, arrows: $('lyArrows').checked, sst: $('lySst').checked, depth: $('lyDepth').checked, strikes: $('lyStrikes').checked, names: $('lyNames').checked, catches: $('lyCatches').checked };
-        want.troll = $('lyTroll').checked; want.spots = $('lySpots').checked;
+        want.troll = $('lyTroll').checked;
         if (!!want.strikes !== !!Ls.strikes || !!want.names !== !!Ls.names || !!want.catches !== !!Ls.catches) {
           S.settings.layers = Object.assign({}, S.settings.layers, { strikes: want.strikes, names: want.names, catches: want.catches }); saveSettings(); renderMap();
-        }
-        if (want.spots !== spotsOn()) {
-          if (want.spots && !OTA.isPro()) { closeDlg(); OTA.requirePro('Best spots'); return; }
-          S.settings.layers = Object.assign({}, S.settings.layers, { spots: want.spots }); saveSettings(); renderMap();
         }
         if (want.depth !== depthOn()) { S.settings.layers = Object.assign({}, S.settings.layers, { depth: want.depth }); saveSettings(); drawContours(); }
         if (want.troll !== trollOn()) {
@@ -920,7 +915,7 @@
         S.settings.layers = Object.assign({}, S.settings.layers, want); saveSettings(); drawOcean();
         if (!was && layersOn() && map && map.getZoom() > 10) { S.follow = false; map.setView([R().clat, R().clon], 10); }
       };
-      ['lyTroll', 'lySpots', 'lyNames', 'lyCatches', 'lyStrikes', 'lyEdges', 'lyArrows', 'lySst', 'lyDepth'].forEach(id => { $(id).onchange = apply; });
+      ['lyTroll', 'lyNames', 'lyCatches', 'lyStrikes', 'lyEdges', 'lyArrows', 'lySst', 'lyDepth'].forEach(id => { $(id).onchange = apply; });
       $('lyRefresh').onclick = () => { loadOcean(true); closeDlg(); };
       $('lyOk').onclick = closeDlg;
     });
@@ -961,7 +956,7 @@
     const tag = d.rel === 0 ? 'Today' : d.rel < 0 ? `${-d.rel} d ago` : d.rel === 1 ? 'Tomorrow' : `+${d.rel} d`;
     const top = rec.ranked.slice(0, 3).map((p, i) => `<b class="rank r${i + 1}">${i + 1}</b>${esc(p.m.name.replace(/ FAD$/i, ''))}`).join(' ');
     $('btnPlan').innerHTML = `<span class="ic"><span class="pdot" style="background:${IF.scoreColor(d.score)}">${d.score}</span></span><span class="cp">Plan</span>`;
-    if (trollOn() && S.trollPt && !(ff && ff.spots.length && spotsOn())) {
+    if (trollOn() && S.trollPt && !(ff && ff.spots.length)) {
       L.marker(S.trollPt, { icon: L.divIcon({ className: '', iconSize: [108, 28], iconAnchor: [54, 14], html: '<div class="trollpin">🎣 Troll here</div>' }) })
         .on('click', () => toast((S.trollText || 'Troll the wall') + ` at ${S.settings.trollMin}–${S.settings.trollMax} kn, with a wire trace.`, true)).addTo(planLayer);
     }
@@ -1765,7 +1760,6 @@
 
   // ---------------------------------------------------------- fish finder
   // Puts the best spots on the map for the chosen fish, with the best times (js/spots.js does the scoring).
-  const spotsOn = () => (S.settings.layers || {}).spots !== false;
   let spotsCache = null;
   function catchInputs() {
     return myCatches().filter(c => c.lat != null).map(c => {
@@ -1792,11 +1786,12 @@
     spotsCache = { key, v };
     return v;
   }
-  const spotNum = n => `<b class="spotn s${n}">${n}</b>`;
+  const RANK = ['Best troll area', 'Good troll area', 'Also good'];
+  const spotTag = n => `<i class="gsw r${n}"></i>`;
   function spotSheet(p, ff) {
     const w = ff.w, fromMe = S.gps.pos ? ` · ${fmtNm(IF.distM(S.gps.pos.lat, S.gps.pos.lon, p.lat, p.lon))} ${IF.compass(IF.bearingTo(S.gps.pos.lat, S.gps.pos.lon, p.lat, p.lon))} of you` : '';
-    openDlg(`<h2>${spotNum(p.n)} ${esc(p.name)}</h2>
-      <p><span class="pdot" style="background:${IF.scoreColor(p.score)}">${p.score}</span> <b>Trolling score</b>${w ? `<br>Best time <b>${IF.hhmm(w.start)}–${IF.hhmm(w.end)}</b>` : ''}</p>
+    openDlg(`<h2>${spotTag(p.n)} ${esc(p.name)}</h2>
+      <p><b>${RANK[p.n - 1]} today</b> · ${IF.scoreLabel(p.score)}${w ? `<br>Best time <b>${IF.hhmm(w.start)}–${IF.hhmm(w.end)}</b>` : ''}</p>
       <h3 class="rephd">Why here</h3><ul class="repnotes">${p.why.map(x => `<li>${esc(x)}</li>`).join('') || '<li>Best of the water around the island right now</li>'}</ul>
       ${p.against.length ? `<ul class="repnotes against">${p.against.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}
       <h3 class="rephd">How to fish it</h3><p class="small">${esc(trollArea(p).how)}</p>
@@ -1806,7 +1801,7 @@
       <button type="button" class="ghost" id="spClose">Close</button>`, () => {
       $('spClose').onclick = closeDlg;
       $('spCopy').onclick = () => copyText(IF.fmtDDM(p.lat, p.lon), 'Position copied');
-      $('spGo').onclick = () => { closeDlg(); show('map'); startNav(p.lat, p.lon, 'Spot ' + p.n + ': ' + p.name); };
+      $('spGo').onclick = () => { closeDlg(); show('map'); startNav(p.lat, p.lon, p.name); };
     });
   }
   /** Zoom the map so all the spots sit above the plan card. */
@@ -1828,32 +1823,53 @@
   /** The troll area for a spot: size and how to work it depend on what makes the spot good. */
   function trollArea(p) {
     const st = S.settings, kn = `${st.trollMin}–${st.trollMax} kn`;
-    if (p.fad > 0.6) return { r: 800, how: `Troll loops round the FAD, 300–600 m out, at 6–8 kn for tuna and mahi mahi (${kn} for wahoo). Work the up-current side first.` };
+    if (p.fad > 0.6) return { r: 1200, how: `Troll the loop round the FAD, about 500 m out, at 6–8 kn for tuna and mahi mahi (${kn} for wahoo). Work the up-current side first.` };
     if (p.wall >= 0.8) return { r: 2000, how: `Troll along the wall, keeping in 300–400 m of water, at ${kn} with a wire trace.` };
-    if (p.halo >= 0.7) return { r: 2500, how: 'Zig-zag across this area at 6–9 kn with bigger lures. The bigger fish usually sit out here, beyond the FAD.' };
+    if (p.halo >= 0.7) return { r: 2500, how: 'Troll along the line and up to 1 km either side of it at 6–9 kn, with bigger lures. The bigger fish usually sit out here, beyond the FAD.' };
     if (p.edge != null && p.edge >= 0.45) return { r: 2200, how: 'Troll along the edge at 6–9 kn, crossing it back and forth. Watch for birds, weed lines and colour changes.' };
-    return { r: 2000, how: 'Zig-zag across this area at 6–9 kn. Watch for birds and bait on the sounder.' };
+    return { r: 2000, how: 'Troll along the line and up to 1 km either side of it at 6–9 kn. Watch for birds and bait on the sounder.' };
+  }
+  /** The troll line for a spot: a loop round a FAD, or a line along the wall / at the same distance offshore. */
+  function trollPath(p) {
+    const r = R(), st = S.settings;
+    if (p.fad > 0.6 && p.fadM) { const pts = []; for (let a = 0; a <= 360; a += 10) pts.push(movePt(p.fadM.lat, p.fadM.lon, a, 500)); return pts; }
+    const dc = IF.distM(r.clat, r.clon, p.lat, p.lon), b0 = IF.bearingFrom(r.clat, r.clon, p.lat, p.lon);
+    const onWall = p.wall >= 0.8 && S.bathy, mid = ((st.wahooMin || 300) + (st.wahooMax || 400)) / 2;
+    const half = (onWall ? 2500 : 2000) / dc * 180 / Math.PI, pts = [];
+    for (let k = -12; k <= 12; k++) {
+      const b = b0 + half * k / 12;
+      let q = movePt(r.clat, r.clon, b, dc);
+      if (onWall) { // follow the wall: along this bearing, find the water closest to the middle of the wahoo band
+        let best = null;
+        for (let d = dc - 1500; d <= dc + 1500; d += 100) {
+          const c = movePt(r.clat, r.clon, b, d), z = IF.depthAt(S.bathy, c[0], c[1]);
+          if (z != null && z > 60 && (!best || Math.abs(z - mid) < best.e)) best = { e: Math.abs(z - mid), c };
+        }
+        if (best && best.e < 120) q = best.c; else continue;
+      }
+      if (S.bathy) { const z = IF.depthAt(S.bathy, q[0], q[1]); if (z != null && z < 60) continue; }
+      pts.push(q);
+    }
+    return pts.length > 1 ? pts : null;
   }
   function drawSpots(ff) {
-    if (!ff || !spotsOn()) return;
-    if (trollOn()) ff.spots.forEach(p => {
-      const a = trollArea(p);
-      L.circle([p.lat, p.lon], { radius: a.r, color: '#16a34a', weight: 2.5, dashArray: '6 6', fillColor: '#22c55e', fillOpacity: p.n === 1 ? 0.22 : 0.14 })
-        .on('click', () => toast(`Spot ${p.n} troll area: ${a.how}`, true)).addTo(planLayer);
+    if (!ff || !trollOn()) return;
+    ff.spots.forEach(p => {
+      const ln = trollPath(p); if (!ln) return;
+      // same look as the other troll lines: green dashes on a white edge
+      L.polyline(ln, { color: '#ffffff', weight: 8, opacity: 0.7, dashArray: '12 10', interactive: false }).addTo(planLayer);
+      L.polyline(ln, { color: '#16a34a', weight: 5, opacity: 1, dashArray: '12 10', interactive: false }).addTo(planLayer);
+      L.polyline(ln, { color: '#000', weight: 22, opacity: 0 }).on('click', () => spotSheet(p, ff)).addTo(planLayer); // easy to tap
     });
-    ff.spots.forEach(p => L.marker([p.lat, p.lon], {
-      zIndexOffset: 900 - p.n,
-      icon: L.divIcon({ className: '', iconSize: [42, 42], iconAnchor: [21, 21], html: `<div class="spotpin s${p.n}"><b>${p.n}</b><i>${p.score}</i></div>` })
-    }).on('click', () => spotSheet(p, ff)).addTo(planLayer));
   }
   function spotsHtml(ff, cls) {
     if (!ff) return '';
-    const times = ff.times.map(x => `<span class="ptime${x === ff.w ? ' on' : ''}">${IF.hhmm(x.start)}–${IF.hhmm(x.end)} <i style="background:${IF.scoreColor(x.score)}">${x.score}</i></span>`).join(' ');
-    const list = ff.spots.map(p => `<button type="button" class="pspot" data-n="${p.n}">${spotNum(p.n)}<span>${esc(p.name)}</span><i style="background:${IF.scoreColor(p.score)}">${p.score}</i></button>`).join('');
+    const times = ff.times.map(x => `<span class="ptime${x === ff.w ? ' on' : ''}">${IF.hhmm(x.start)}–${IF.hhmm(x.end)}</span>`).join(' and ');
+    const list = ff.spots.map(p => `<button type="button" class="pspot" data-n="${p.n}">${spotTag(p.n)}<span>${esc(p.name)}</span><em>${RANK[p.n - 1]}</em></button>`).join('');
     const gaps = [];
     if (!ff.hasDepth) gaps.push('depth map');
     if (!ff.hasOcean) gaps.push('currents and water temperature');
-    return `<div class="${cls}"><div class="prow2">⏱ Best times: ${times || '–'}</div>${list || '<div class="prow2 muted">No spots yet: waiting for data.</div>'}
+    return `<div class="${cls}"><div class="prow2">Best times: ${times || '–'}</div>${list || '<div class="prow2 muted">No spots yet: waiting for data.</div>'}
       ${gaps.length ? `<div class="prow2 muted small">Still loading: ${gaps.join(', ')}. Spots get sharper once they are in.</div>` : ''}
       ${!ff.catchesUsed ? '<div class="prow2 muted small">Log your catches with GPS and the spots learn from them.</div>' : ''}</div>`;
   }

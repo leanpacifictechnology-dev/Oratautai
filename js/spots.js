@@ -14,7 +14,7 @@
    *  line = the same distance from land as the FADs, all round the island; deep = 1000-3000 m water;
    *  wall = the wahoo depth band; slope = steep drop-offs. edge = share of the water score from breaks and edges. */
   const PROFILES = {
-    all:    { name: 'Any game fish', fad: 0.25, halo: 0.20, line: 0.15, deep: 0.15, wall: 0.15, slope: 0.10, sst: [24.5, 28.5], edge: 0.55 },
+    all:    { name: 'Trolling (pelagics)', fad: 0.25, halo: 0.20, line: 0.15, deep: 0.15, wall: 0.15, slope: 0.10, sst: [24.5, 28.5], edge: 0.55 },
     wahoo:  { name: 'Wahoo',         fad: 0.10, halo: 0.10, line: 0.15, deep: 0.05, wall: 0.45, slope: 0.15, sst: [24.5, 27.5], edge: 0.45 },
     tuna:   { name: 'Tuna',          fad: 0.35, halo: 0.25, line: 0.15, deep: 0.10, wall: 0.05, slope: 0.10, sst: [25.0, 28.5], edge: 0.65 },
     mahi:   { name: 'Mahi mahi',     fad: 0.45, halo: 0.20, line: 0.15, deep: 0.10, wall: 0.00, slope: 0.10, sst: [25.0, 28.5], edge: 0.70 },
@@ -233,7 +233,7 @@
       if (p.slope >= 0.6) why.push(`Steep drop-off: about ${Math.round(p.slopeV)} m per km`);
       if (p.edge != null && p.edge >= 0.45) why.push(p.tg != null && p.tg * 10 >= 0.15 ? `Temperature break about ${(p.tg * 10).toFixed(1)} °C per 10 km: bait gathers along it` : 'Current edge: bait gathers where currents meet');
       if (p.sst != null) {
-        if (p.sstFit >= 0.9) why.push(`Water ${p.sst.toFixed(1)} °C: ${personal ? 'in the range of your own catches' : 'good for ' + P.name.toLowerCase()}`);
+        if (p.sstFit >= 0.9) why.push(`Water ${p.sst.toFixed(1)} °C: ${personal ? 'in the range of your own catches' : 'good for pelagics'}`);
         else if (p.sstFit < 0.6) against.push(`Water ${p.sst.toFixed(1)} °C: ${p.sst < range[0] ? 'on the cool side' : 'on the warm side'}${personal ? ' for your catches' : ''}`);
       }
       if (p.near) why.push(`${p.near} of your catch${p.near > 1 ? 'es' : ''} within 2 km${p.alike ? ` (${p.alike} on days like this)` : ''}`);

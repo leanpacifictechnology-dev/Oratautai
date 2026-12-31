@@ -890,7 +890,7 @@
     const Ls = S.settings.layers || (S.settings.layers = { edges: false, arrows: false, sst: false, depth: true });
     openDlg(`<h2>Map layers</h2>
       <label class="toggle big"><span><b>🎣 Troll zone</b><br><span class="muted small">A green troll area round each best spot, the wahoo wall nearest spot 1 in green, with a "Troll here" marker, plus green troll lines offshore along current edges and temperature breaks.</span></span><input type="checkbox" id="lyTroll" ${trollOn() ? 'checked' : ''}></label>
-      <label class="toggle big"><span><b>⭐ Best spots</b><br><span class="muted small">Numbered pins (1 = best) for the fish you pick. Tap a pin to see why and when.</span></span><input type="checkbox" id="lySpots" ${spotsOn() ? 'checked' : ''}></label>
+      <label class="toggle big"><span><b>⭐ Best spots</b><br><span class="muted small">Numbered pins (1 = best) for trolling pelagics. Tap a pin to see why and when.</span></span><input type="checkbox" id="lySpots" ${spotsOn() ? 'checked' : ''}></label>
       <label class="toggle big"><span><b>Names &amp; zones</b><br><span class="muted small">Show the names and strike-zone circles of your FADs and marks. Off = icons only; tap an icon to see it.</span></span><input type="checkbox" id="lyNames" ${(S.settings.layers || {}).names ? 'checked' : ''}></label>
       <label class="toggle big"><span><b>🐟 Past catches</b><br><span class="muted small">Every catch with a position. This trip's catches always show.</span></span><input type="checkbox" id="lyCatches" ${(S.settings.layers || {}).catches ? 'checked' : ''}></label>
       <label class="toggle big"><span><b>⚡ Past strikes</b><br><span class="muted small">Strikes from the last 30 days, to show where the bites cluster. This trip's strikes always show.</span></span><input type="checkbox" id="lyStrikes" ${(S.settings.layers || {}).strikes ? 'checked' : ''}></label>
@@ -971,9 +971,9 @@
     card.innerHTML = `<div class="prow"><button id="pPrev" aria-label="Previous day">‹</button><b id="pTitle">${tag} · ${IF.dayLabel(d.date)}</b><button id="pNext" aria-label="Next day">›</button><button class="hidebtn" id="pHide" aria-label="Hide">✕</button></div>
       <div class="prow2"><span class="pdot" style="background:${IF.scoreColor(d.score)}">${d.score}</span> Best ${IF.hhmm(d.bestStart)}–${IF.hhmm(d.bestEnd)}</div>
       ${h ? `<div class="prow2">Wind ${arrow(h.windDir != null ? IF.norm(h.windDir + 180) - 90 : null, 'w')} ${h.wind != null ? Math.round(h.wind) + ' kn ' + IF.compass(h.windDir) : '–'} · Current ${arrow(h.curDir != null ? h.curDir - 90 : null, 'c')} ${h.cur != null ? h.cur.toFixed(1) + ' kn' : '–'}</div>` : ''}
-      ${ff ? targetChips('pTargets') + spotsHtml(ff, 'pspots') : `<div class="prow2"><i class="gsw"></i>${rec.light ? 'Light wind: troll any side of the wall' : `Troll the <b>${rec.side}</b> wall (green)`}</div>
+      ${ff ? spotsHtml(ff, 'pspots') : `<div class="prow2"><i class="gsw"></i>${rec.light ? 'Light wind: troll any side of the wall' : `Troll the <b>${rec.side}</b> wall (green)`}</div>
       ${top ? `<div class="prow2">FADs: ${top}</div>` : ''}`}`;
-    if (ff) { bindTargetChips('pTargets'); bindSpotList(card, ff); }
+    if (ff) bindSpotList(card, ff);
     // just opened from "Show spots": keep the pins in view while the data finishes loading
     if (ff && S.fitSpotsUntil > Date.now() && spotsCache && S.fitKey !== spotsCache.key) { S.fitKey = spotsCache.key; setTimeout(() => fitSpots(ff), 60); }
     const days = S.cond ? S.cond.days : [];
@@ -1766,7 +1766,6 @@
   // ---------------------------------------------------------- fish finder
   // Puts the best spots on the map for the chosen fish, with the best times (js/spots.js does the scoring).
   const spotsOn = () => (S.settings.layers || {}).spots !== false;
-  const TARGETS = [['all', 'All'], ['wahoo', 'Wahoo'], ['tuna', 'Tuna'], ['mahi', 'Mahi mahi'], ['marlin', 'Marlin'], ['sail', 'Sailfish']];
   let spotsCache = null;
   function catchInputs() {
     return myCatches().filter(c => c.lat != null).map(c => {
@@ -1780,7 +1779,7 @@
     let w = d.rel === 0 ? times.find(x => x.end > now()) || null : null;
     if (!w) w = times.slice().sort((a, b) => b.score - a.score)[0] || null;
     const t = w ? w.start + IF.H : d.date + 7 * IF.H;
-    const target = S.settings.target || 'all';
+    const target = 'all'; // general trolling for pelagics: every catch counts, no species choice
     const key = [d.date, t, target, S.bathy ? S.bathy.z.length : 0, S.ocean ? S.ocean.fetched : 0, S.catches.length, S.marks.length, S.strikes.length,
       S.settings.wahooMin, S.settings.wahooMax, S.chart ? 1 : 0].join('|');
     if (spotsCache && spotsCache.key === key) return spotsCache.v;
@@ -1793,15 +1792,11 @@
     spotsCache = { key, v };
     return v;
   }
-  const tName = k => (TARGETS.find(x => x[0] === k) || TARGETS[0])[1];
-  function setTarget(k) { S.settings.target = k; saveSettings(); spotsCache = null; renderBathy(); if (S.view === 'map') drawPlan(plan()); if (S.view === 'cond') renderCond(); }
-  const targetChips = id => `<div class="tchips" id="${id}">${TARGETS.map(([k, n]) => `<button type="button" data-t="${k}" class="${(S.settings.target || 'all') === k ? 'on' : ''}">${n}</button>`).join('')}</div>`;
-  function bindTargetChips(id) { const el = $(id); if (el) el.querySelectorAll('[data-t]').forEach(b => b.onclick = () => setTarget(b.dataset.t)); }
   const spotNum = n => `<b class="spotn s${n}">${n}</b>`;
   function spotSheet(p, ff) {
     const w = ff.w, fromMe = S.gps.pos ? ` · ${fmtNm(IF.distM(S.gps.pos.lat, S.gps.pos.lon, p.lat, p.lon))} ${IF.compass(IF.bearingTo(S.gps.pos.lat, S.gps.pos.lon, p.lat, p.lon))} of you` : '';
     openDlg(`<h2>${spotNum(p.n)} ${esc(p.name)}</h2>
-      <p><span class="pdot" style="background:${IF.scoreColor(p.score)}">${p.score}</span> <b>Spot score for ${esc(tName(ff.target).toLowerCase() === 'all' ? 'game fish' : tName(ff.target).toLowerCase())}</b>${w ? `<br>Best time <b>${IF.hhmm(w.start)}–${IF.hhmm(w.end)}</b>` : ''}</p>
+      <p><span class="pdot" style="background:${IF.scoreColor(p.score)}">${p.score}</span> <b>Trolling score</b>${w ? `<br>Best time <b>${IF.hhmm(w.start)}–${IF.hhmm(w.end)}</b>` : ''}</p>
       <h3 class="rephd">Why here</h3><ul class="repnotes">${p.why.map(x => `<li>${esc(x)}</li>`).join('') || '<li>Best of the water around the island right now</li>'}</ul>
       ${p.against.length ? `<ul class="repnotes against">${p.against.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}
       <h3 class="rephd">How to fish it</h3><p class="small">${esc(trollArea(p).how)}</p>
@@ -1874,12 +1869,11 @@
   function fishCardHtml(d) {
     if (!pro()) return '';
     const ff = fishFinder(d); if (!ff) return '';
-    return `<div class="card fishcard"><h2>Where and when to fish</h2>${targetChips('cTargets')}${spotsHtml(ff, 'fcbody')}
+    return `<div class="card fishcard"><h2>Where and when to troll</h2>${spotsHtml(ff, 'fcbody')}
       <button type="button" class="btn alt" id="cShowMap">Show spots on the map</button></div>`;
   }
   function bindFishCard(d) {
-    if (!$('cTargets')) return;
-    bindTargetChips('cTargets');
+    if (!$('cShowMap')) return;
     const ff = fishFinder(d); if (ff) bindSpotList($('dayDetail'), ff);
     $('cShowMap').onclick = () => { S.planOpen = true; S.fitSpotsUntil = Date.now() + 20000; S.fitKey = null; show('map'); };
   }

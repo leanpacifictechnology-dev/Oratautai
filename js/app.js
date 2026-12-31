@@ -889,7 +889,7 @@
   function layersDialog() {
     const Ls = S.settings.layers || (S.settings.layers = { edges: false, arrows: false, sst: false, depth: true });
     openDlg(`<h2>Map layers</h2>
-      <label class="toggle big"><span><b>🎣 Troll zone</b><br><span class="muted small">The stretch of the wahoo wall nearest the best spot, in green, with a "Troll here" marker, plus green troll lines offshore along current edges and temperature breaks.</span></span><input type="checkbox" id="lyTroll" ${trollOn() ? 'checked' : ''}></label>
+      <label class="toggle big"><span><b>🎣 Troll zone</b><br><span class="muted small">A green troll area round each best spot, the wahoo wall nearest spot 1 in green, with a "Troll here" marker, plus green troll lines offshore along current edges and temperature breaks.</span></span><input type="checkbox" id="lyTroll" ${trollOn() ? 'checked' : ''}></label>
       <label class="toggle big"><span><b>⭐ Best spots</b><br><span class="muted small">Numbered pins (1 = best) for the fish you pick. Tap a pin to see why and when.</span></span><input type="checkbox" id="lySpots" ${spotsOn() ? 'checked' : ''}></label>
       <label class="toggle big"><span><b>Names &amp; zones</b><br><span class="muted small">Show the names and strike-zone circles of your FADs and marks. Off = icons only; tap an icon to see it.</span></span><input type="checkbox" id="lyNames" ${(S.settings.layers || {}).names ? 'checked' : ''}></label>
       <label class="toggle big"><span><b>🐟 Past catches</b><br><span class="muted small">Every catch with a position. This trip's catches always show.</span></span><input type="checkbox" id="lyCatches" ${(S.settings.layers || {}).catches ? 'checked' : ''}></label>
@@ -961,7 +961,7 @@
     const tag = d.rel === 0 ? 'Today' : d.rel < 0 ? `${-d.rel} d ago` : d.rel === 1 ? 'Tomorrow' : `+${d.rel} d`;
     const top = rec.ranked.slice(0, 3).map((p, i) => `<b class="rank r${i + 1}">${i + 1}</b>${esc(p.m.name.replace(/ FAD$/i, ''))}`).join(' ');
     $('btnPlan').innerHTML = `<span class="ic"><span class="pdot" style="background:${IF.scoreColor(d.score)}">${d.score}</span></span><span class="cp">Plan</span>`;
-    if (trollOn() && S.trollPt) {
+    if (trollOn() && S.trollPt && !(ff && ff.spots.length && spotsOn())) {
       L.marker(S.trollPt, { icon: L.divIcon({ className: '', iconSize: [108, 28], iconAnchor: [54, 14], html: '<div class="trollpin">🎣 Troll here</div>' }) })
         .on('click', () => toast((S.trollText || 'Troll the wall') + ` at ${S.settings.trollMin}–${S.settings.trollMax} kn, with a wire trace.`, true)).addTo(planLayer);
     }
@@ -1804,6 +1804,7 @@
       <p><span class="pdot" style="background:${IF.scoreColor(p.score)}">${p.score}</span> <b>Spot score for ${esc(tName(ff.target).toLowerCase() === 'all' ? 'game fish' : tName(ff.target).toLowerCase())}</b>${w ? `<br>Best time <b>${IF.hhmm(w.start)}–${IF.hhmm(w.end)}</b>` : ''}</p>
       <h3 class="rephd">Why here</h3><ul class="repnotes">${p.why.map(x => `<li>${esc(x)}</li>`).join('') || '<li>Best of the water around the island right now</li>'}</ul>
       ${p.against.length ? `<ul class="repnotes against">${p.against.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}
+      <h3 class="rephd">How to fish it</h3><p class="small">${esc(trollArea(p).how)}</p>
       ${w ? `<h3 class="rephd">Why then</h3><ul class="repnotes">${w.why.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}
       <p class="muted small">${IF.fmtDDM(p.lat, p.lon)}${p.depth != null ? ` · about ${Math.round(p.depth)} m deep` : ''}${fromMe}</p>
       <div class="dlgacts"><button type="button" class="btn alt" id="spCopy">Copy position</button><button type="button" class="btn" id="spGo">🧭 Go to</button></div>
@@ -1829,8 +1830,22 @@
     const c = map.project(bounds.getCenter(), z), target = L.point((left + right) / 2, (top + bottom) / 2);
     map.setView(map.unproject(c.add(size.divideBy(2)).subtract(target), z), z, { animate: false });
   }
+  /** The troll area for a spot: size and how to work it depend on what makes the spot good. */
+  function trollArea(p) {
+    const st = S.settings, kn = `${st.trollMin}–${st.trollMax} kn`;
+    if (p.fad > 0.6) return { r: 800, how: `Troll loops round the FAD, 300–600 m out, at 6–8 kn for tuna and mahi mahi (${kn} for wahoo). Work the up-current side first.` };
+    if (p.wall >= 0.8) return { r: 2000, how: `Troll along the wall, keeping in 300–400 m of water, at ${kn} with a wire trace.` };
+    if (p.halo >= 0.7) return { r: 2500, how: 'Zig-zag across this area at 6–9 kn with bigger lures. The bigger fish usually sit out here, beyond the FAD.' };
+    if (p.edge != null && p.edge >= 0.45) return { r: 2200, how: 'Troll along the edge at 6–9 kn, crossing it back and forth. Watch for birds, weed lines and colour changes.' };
+    return { r: 2000, how: 'Zig-zag across this area at 6–9 kn. Watch for birds and bait on the sounder.' };
+  }
   function drawSpots(ff) {
     if (!ff || !spotsOn()) return;
+    if (trollOn()) ff.spots.forEach(p => {
+      const a = trollArea(p);
+      L.circle([p.lat, p.lon], { radius: a.r, color: '#16a34a', weight: 2.5, dashArray: '6 6', fillColor: '#22c55e', fillOpacity: p.n === 1 ? 0.22 : 0.14 })
+        .on('click', () => toast(`Spot ${p.n} troll area: ${a.how}`, true)).addTo(planLayer);
+    });
     ff.spots.forEach(p => L.marker([p.lat, p.lon], {
       zIndexOffset: 900 - p.n,
       icon: L.divIcon({ className: '', iconSize: [42, 42], iconAnchor: [21, 21], html: `<div class="spotpin s${p.n}"><b>${p.n}</b><i>${p.score}</i></div>` })

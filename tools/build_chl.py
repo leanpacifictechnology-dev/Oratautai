@@ -2,7 +2,7 @@
 """Download NOAA VIIRS chlorophyll (gap-filled DINEOF, near real-time, 9 km, daily) around an island.
 Output data/chl_<id>.json: {date, lats, lons, chl (latest day), avg (mean of the last days)} in mg/m^3.
 Usage: build_chl.py <id> <S> <W> <N> <E>"""
-import json, sys, time, urllib.request
+import json, subprocess, sys, time
 rid, S, W, N, E = sys.argv[1], *map(float, sys.argv[2:6])
 SRC = [
     ('https://coastwatch.pfeg.noaa.gov/erddap/griddap', 'nesdisVHNnoaaSNPPnoaa20NRTchlaGapfilledDaily'),
@@ -10,19 +10,29 @@ SRC = [
     ('https://coastwatch.pfeg.noaa.gov/erddap/griddap', 'nesdisVHNnoaaSNPPnoaa20chlaGapfilledDaily'),
 ]
 def get(url):
-    req = urllib.request.Request(url, headers={'User-Agent': 'OraTautai/1.0 (+https://orotautai.com)'})
-    with urllib.request.urlopen(req, timeout=150) as r: return json.load(r)
-def fetch():
+    r = subprocess.run(['curl', '-sS', '--retry', '2', '--retry-delay', '5', '--max-time', '150', '-A', 'OraTautai/1.0 (+https://orotautai.com)',
+                        '-w', '\n%{http_code}', url], capture_output=True, text=True)
+    body, _, code = r.stdout.rpartition('\n')
+    if code != '200': raise RuntimeError(f'HTTP {code} {body[:80]!r} {r.stderr[:80]}')
+    return json.loads(body)
+def fetch_all():
+    got = []
     for host, ds in SRC:
+        done = False
         for la in (f'({N}):1:({S})', f'({S}):1:({N})'):
-            for alt in ('[(0.0)]', ''):
-                url = f'{host}/{ds}.json?chlor_a%5B(last-4):1:(last)%5D{alt.replace("[", "%5B").replace("]", "%5D")}%5B{la}%5D%5B({W}):1:({E})%5D'
+            for alt in ('%5B(0.0)%5D', ''):
+                if done: break
+                url = f'{host}/{ds}.json?chlor_a%5B(last-4):1:(last)%5D{alt}%5B{la}%5D%5B({W}):1:({E})%5D'
                 try:
-                    j = get(url); print('ok', ds, url[:140]); return j
+                    j = get(url); c = j['table']['columnNames']; last = max(r[c.index('time')] for r in j['table']['rows'])
+                    print('ok', ds, last[:10]); got.append((last, ds, j)); done = True
                 except Exception as e:
-                    print('failed', ds, str(e)[:120])
-    raise SystemExit('chlorophyll unavailable')
-j = fetch()
+                    print('failed', ds, str(e)[:140])
+    if not got: raise SystemExit('chlorophyll unavailable')
+    got.sort(key=lambda x: x[0])
+    print('using', got[-1][1], got[-1][0][:10])
+    return got[-1][2]
+j = fetch_all()
 cols = j['table']['columnNames']; rows = j['table']['rows']
 it, ila, ilo, iv = cols.index('time'), cols.index('latitude'), cols.index('longitude'), cols.index('chlor_a')
 times = sorted({r[it] for r in rows}); lats = sorted({round(r[ila], 4) for r in rows}, reverse=True); lons = sorted({round(r[ilo], 4) for r in rows})

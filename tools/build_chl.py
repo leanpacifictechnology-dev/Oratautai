@@ -5,9 +5,13 @@ Usage: build_chl.py <id> <S> <W> <N> <E>"""
 import json, subprocess, sys, time
 rid, S, W, N, E = sys.argv[1], *map(float, sys.argv[2:6])
 SRC = [
+    ('https://polarwatch.noaa.gov/erddap/griddap', 'nesdisVHNnoaaSNPPnoaa20NRTchlaGapfilledDaily'),
     ('https://coastwatch.pfeg.noaa.gov/erddap/griddap', 'nesdisVHNnoaaSNPPnoaa20NRTchlaGapfilledDaily'),
+    ('https://oceanwatch.pifsc.noaa.gov/erddap/griddap', 'noaa_snpp_chla_daily'),
+    ('https://oceanwatch.pifsc.noaa.gov/erddap/griddap', 'noaa_snpp_noaa20_chla_daily'),
+    ('https://polarwatch.noaa.gov/erddap/griddap', 'nesdisVHNchlaDaily'),
+    ('https://coastwatch.pfeg.noaa.gov/erddap/griddap', 'nesdisVHNchlaDaily'),
     ('https://coastwatch.noaa.gov/erddap/griddap', 'noaacwNPPN20VIIRSDINEOFDaily'),
-    ('https://coastwatch.pfeg.noaa.gov/erddap/griddap', 'nesdisVHNnoaaSNPPnoaa20chlaGapfilledDaily'),
 ]
 def get(url):
     r = subprocess.run(['curl', '-sSL', '--retry', '2', '--retry-delay', '5', '--max-time', '150', '-A', 'OraTautai/1.0 (+https://orotautai.com)',
@@ -20,7 +24,7 @@ def fetch_all():
     for host, ds in SRC:
         done = False
         for la in (f'({N}):1:({S})', f'({S}):1:({N})'):
-            for alt in ('%5B(0.0)%5D', ''):
+            for alt in ('%5B(0.0)%5D', ''):  # some datasets have an altitude axis
                 if done: break
                 url = f'{host}/{ds}.json?chlor_a%5B(last-4):1:(last)%5D{alt}%5B{la}%5D%5B({W}):1:({E})%5D'
                 try:
@@ -41,7 +45,13 @@ grid = {t: [None] * (len(lats) * len(lons)) for t in times}
 for r in rows:
     v = r[iv]
     if v is not None and v > 0: grid[r[it]][LI[round(r[ila], 4)] * len(lons) + LO[round(r[ilo], 4)]] = round(v, 4)
-last = grid[times[-1]]
+import datetime
+age = (datetime.datetime.utcnow() - datetime.datetime.strptime(times[-1][:10], '%Y-%m-%d')).days
+if age > 10: raise SystemExit(f'newest chlorophyll is {age} days old: not publishing it')
+last = [None] * (len(lats) * len(lons))
+for t in times:  # newest value per cell over the last days (fills cloud gaps)
+    for k, v in enumerate(grid[t]):
+        if v is not None: last[k] = v
 avg = []
 for k in range(len(lats) * len(lons)):
     vs = [grid[t][k] for t in times if grid[t][k] is not None]

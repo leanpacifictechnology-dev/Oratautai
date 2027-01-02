@@ -4,6 +4,8 @@ on:
   push:
     branches: [ main ]
   workflow_dispatch:
+  schedule:
+    - cron: '23 16 * * *'   # every morning about 06:23 Rarotonga time: fresh chlorophyll
 
 permissions:
   contents: read
@@ -37,6 +39,9 @@ jobs:
             done
           done
           ls -la data
+      - name: Download chlorophyll around Rarotonga (NOAA VIIRS, daily)
+        continue-on-error: true
+        run: python3 tools/build_chl.py rarotonga -21.75 -160.35 -20.75 -159.20
       - name: Remove server files from the web site
         run: rm -rf functions firestore.rules firebase.json
       - uses: actions/configure-pages@v5

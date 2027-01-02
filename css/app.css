@@ -425,3 +425,10 @@ body.gated #nav,body.gated #top{visibility:hidden}
 
 .gsw.r1{background:#22e05a}.gsw.r2{background:#22e05a;opacity:.7}.gsw.r3{background:#22e05a;opacity:.5}
 .pspot em{font-style:normal;font-size:12px;color:var(--muted);white-space:nowrap}
+
+/* birds & bait */
+#btnBait{color:#0b3a5b;display:flex;align-items:center;justify-content:center}
+.baitmk{width:30px;height:30px;border-radius:50%;background:#fff;color:#0b3a5b;border:2px solid #0b3a5b;display:flex;align-items:center;justify-content:center;box-shadow:0 1px 5px #0006}
+.baitmk svg{width:18px;height:18px}
+.ptbtns [data-a="bait"]{display:flex;align-items:center;gap:6px;justify-content:center;grid-column:1/-1}
+.ptbtns [data-a="bait"] svg{width:18px;height:18px}

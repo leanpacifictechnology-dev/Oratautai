@@ -551,6 +551,7 @@
       ok(condAge != null && condAge < 12 * IF.H, `<b>Forecast, tides and moon</b>${S.fetchedAt ? ': updated ' + new Date(S.fetchedAt).toLocaleString() : ''}`)
     ];
     if (pro()) rows.push(ok(!!(S.ocean && Date.now() - S.ocean.fetched < 12 * IF.H), `<b>Currents and water temperature</b>${S.ocean ? ': updated ' + new Date(S.ocean.fetched).toLocaleString() : ''}`));
+    if (pro()) rows.push(ok(chlFresh(S.chl), `<b>Satellite chlorophyll</b>${S.chl ? ': ' + esc(S.chl.date) : ': not available right now'}`));
     rows.push(`<span class="offok i">i</span><span><b>Street map</b>: <span id="offTiles">checking…</span></span>`);
     return rows.map(r => `<div class="offrow">${r}</div>`).join('');
   }
@@ -561,7 +562,7 @@
   }
   async function getReadyOffline() {
     const b = $('sOffline'); if (b) { b.disabled = true; b.textContent = 'Saving…'; }
-    await Promise.all([loadConditions(), loadBathy(true), loadChart(), pro() ? loadOcean(true) : null].map(p => Promise.resolve(p).catch(() => null)));
+    await Promise.all([loadConditions(), loadBathy(true), loadChart(), pro() ? loadOcean(true) : null, pro() ? loadChl(true) : null].map(p => Promise.resolve(p).catch(() => null)));
     if (S.view === 'set') renderSettings();
     toast(navigator.onLine ? 'Saved for offline. The app will work out of mobile range.' : 'No internet right now. Using what is already saved.', navigator.onLine);
   }
@@ -662,6 +663,8 @@
     drawPlan(pl);
     drawOcean();
     drawMob();
+    drawBait();
+    drawChl();
     document.querySelector('#nav [data-v=map]').classList.toggle('rec', !!S.trip);
   }
   function updateBoat() {
@@ -889,7 +892,8 @@
   function layersDialog() {
     const Ls = S.settings.layers || (S.settings.layers = { edges: false, arrows: false, sst: false, depth: true });
     openDlg(`<h2>Map layers</h2>
-      <label class="toggle big"><span><b>🎣 Troll zone</b><br><span class="muted small">A green troll area round each best spot, the wahoo wall nearest spot 1 in green, with a "Troll here" marker, plus green troll lines offshore along current edges and temperature breaks.</span></span><input type="checkbox" id="lyTroll" ${trollOn() ? 'checked' : ''}></label>
+      <label class="toggle big"><span><b>🎣 Troll zone</b><br><span class="muted small">Green troll lines at the best spots (tap one to see why), the wahoo wall nearest the best spot in green, plus troll lines along current edges along current edges and temperature breaks.</span></span><input type="checkbox" id="lyTroll" ${trollOn() ? 'checked' : ''}></label>
+      <label class="toggle big"><span><b>Birds &amp; bait</b><br><span class="muted small">Your bird and bait sightings from the last 3 days. Mark them with the bird button or by pressing and holding the map.</span></span><input type="checkbox" id="lyBait" ${baitOn() ? 'checked' : ''}></label>
       <label class="toggle big"><span><b>Names &amp; zones</b><br><span class="muted small">Show the names and strike-zone circles of your FADs and marks. Off = icons only; tap an icon to see it.</span></span><input type="checkbox" id="lyNames" ${(S.settings.layers || {}).names ? 'checked' : ''}></label>
       <label class="toggle big"><span><b>🐟 Past catches</b><br><span class="muted small">Every catch with a position. This trip's catches always show.</span></span><input type="checkbox" id="lyCatches" ${(S.settings.layers || {}).catches ? 'checked' : ''}></label>
       <label class="toggle big"><span><b>⚡ Past strikes</b><br><span class="muted small">Strikes from the last 30 days, to show where the bites cluster. This trip's strikes always show.</span></span><input type="checkbox" id="lyStrikes" ${(S.settings.layers || {}).strikes ? 'checked' : ''}></label>
@@ -898,10 +902,17 @@
       <label class="toggle big"><span><b>Current edges</b><br><span class="muted small">Where currents meet or the water temperature changes. Fish gather here.</span></span><input type="checkbox" id="lyEdges" ${Ls.edges ? 'checked' : ''}></label>
       <label class="toggle big"><span><b>Current arrows</b><br><span class="muted small">Which way the water is flowing, and how fast.</span></span><input type="checkbox" id="lyArrows" ${Ls.arrows ? 'checked' : ''}></label>
       <label class="toggle big"><span><b>Water temperature</b><br><span class="muted small">Blue is cooler water, red is warmer.</span></span><input type="checkbox" id="lySst" ${Ls.sst ? 'checked' : ''}></label>
+      <label class="toggle big"><span><b>Chlorophyll (bait water)</b><br><span class="muted small">Satellite plankton map${S.chl ? ' for ' + esc(S.chl.date) : ''}. Greener water feeds bait; its edges are worth a look.</span></span><input type="checkbox" id="lyChl" ${chlOn() ? 'checked' : ''}></label>
       <div class="dlgacts"><button type="button" class="btn alt" id="lyRefresh">Refresh data</button><button type="button" class="btn" id="lyOk">Done</button></div>`, () => {
       const apply = () => {
         const want = { edges: $('lyEdges').checked, arrows: $('lyArrows').checked, sst: $('lySst').checked, depth: $('lyDepth').checked, strikes: $('lyStrikes').checked, names: $('lyNames').checked, catches: $('lyCatches').checked };
         want.troll = $('lyTroll').checked;
+        if ($('lyBait').checked !== baitOn()) { S.settings.layers = Object.assign({}, S.settings.layers, { bait: $('lyBait').checked }); saveSettings(); drawBait(); }
+        if ($('lyChl').checked !== chlOn()) {
+          if ($('lyChl').checked && !OTA.isPro()) { closeDlg(); OTA.requirePro('Chlorophyll'); return; }
+          S.settings.layers = Object.assign({}, S.settings.layers, { chl: $('lyChl').checked }); saveSettings(); drawChl();
+          if ($('lyChl').checked && !S.chl) { loadChl(true); toast('Getting the satellite chlorophyll…'); }
+        }
         if (!!want.strikes !== !!Ls.strikes || !!want.names !== !!Ls.names || !!want.catches !== !!Ls.catches) {
           S.settings.layers = Object.assign({}, S.settings.layers, { strikes: want.strikes, names: want.names, catches: want.catches }); saveSettings(); renderMap();
         }
@@ -915,7 +926,7 @@
         S.settings.layers = Object.assign({}, S.settings.layers, want); saveSettings(); drawOcean();
         if (!was && layersOn() && map && map.getZoom() > 10) { S.follow = false; map.setView([R().clat, R().clon], 10); }
       };
-      ['lyTroll', 'lyNames', 'lyCatches', 'lyStrikes', 'lyEdges', 'lyArrows', 'lySst', 'lyDepth'].forEach(id => { $(id).onchange = apply; });
+      ['lyTroll', 'lyBait', 'lyChl', 'lyNames', 'lyCatches', 'lyStrikes', 'lyEdges', 'lyArrows', 'lySst', 'lyDepth'].forEach(id => { $(id).onchange = apply; });
       $('lyRefresh').onclick = () => { loadOcean(true); closeDlg(); };
       $('lyOk').onclick = closeDlg;
     });
@@ -1183,7 +1194,8 @@
       <div class="muted small">${lat.toFixed(5)}, ${lon.toFixed(5)}${dep ? ' · ' + dep : ''}</div>
       ${fb ? `<div class="ptfrom">${fmtNm(fb.d)} at ${Math.round(fb.b)}° ${IF.compass(fb.b)} from the boat</div>` : ''}
       <div class="ptbtns"><button type="button" class="btn" data-a="go">🧭 Go to${pro() ? '' : ' 🔒'}</button><button type="button" class="btn alt" data-a="save">⚑ Save</button>
-      <button type="button" class="btn alt" data-a="meas">📏 Measure${pro() ? '' : ' 🔒'}</button><button type="button" class="btn alt" data-a="copy">Copy</button></div></div>`;
+      <button type="button" class="btn alt" data-a="meas">📏 Measure${pro() ? '' : ' 🔒'}</button><button type="button" class="btn alt" data-a="copy">Copy</button>
+      <button type="button" class="btn alt" data-a="bait">${BIRD_SVG} Birds / bait here</button></div></div>`;
     const pop = L.popup({ closeButton: true, autoPan: true, maxWidth: 300, className: 'ptpop' }).setLatLng([lat, lon]).setContent(html).openOn(map);
     const el = pop.getElement(); if (!el) return;
     el.querySelectorAll('[data-a]').forEach(b => b.onclick = ev => {
@@ -1193,6 +1205,7 @@
       if (a === 'save') markDialog(null, lat, lon, 'hotspot');
       if (a === 'meas' && !OTA.requirePro('Go to & Measure')) return;
       if (a === 'meas') { S.measure = [[lat, lon]]; drawNav(); toast('📏 Tap points on the map', true); }
+      if (a === 'bait') addBait(lat, lon);
       if (a === 'copy') copyText(`${IF.fmtDDM(lat, lon)}  (${lat.toFixed(5)}, ${lon.toFixed(5)})`, 'Position copied');
     });
   }
@@ -1758,6 +1771,99 @@
     el.querySelectorAll('[data-sp]').forEach(b => b.onclick = () => { S.insSp = b.dataset.sp || null; renderLog(); });
   }
 
+  // ------------------------------------------------ birds & bait sightings
+  // One tap marks birds working or bait on the sounder; the spot picks learn from them.
+  const BIRD_SVG = '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 10.5c2.6-3 5.6-3 9 1 3.4-4 6.4-4 9-1"/><path d="M4 18c2.6 1 5.2 1 8 0s5.4-1 8 0"/></svg>';
+  S.bait = ls.get('if_bait', []);
+  let baitLayer = null;
+  const baitOn = () => (S.settings.layers || {}).bait !== false;
+  const saveBait = () => ls.set('if_bait', S.bait.slice(0, 500));
+  function addBait(lat, lon) {
+    const it = { id: 'b' + Date.now().toString(36), regionId: R().id, t: Date.now(), lat: +lat.toFixed(5), lon: +lon.toFixed(5) };
+    S.bait.unshift(it); saveBait();
+    spotsCache = null; drawBait();
+    if (S.view === 'map' && map) drawPlan(plan());
+    toast('Birds / bait marked. The best spots now take it into account.', true);
+  }
+  function pressBait() {
+    const p = S.gps.pos && Date.now() - S.gps.pos.t < 60000 ? S.gps.pos : null;
+    if (p) { addBait(p.lat, p.lon); return; }
+    if (!S.gps.on) startGps();
+    toast('Waiting for GPS. Tap again once your position shows, or press and hold the map to mark a spot.', true);
+  }
+  const baitInputs = () => S.bait.filter(b => b.regionId === R().id).map(b => ({ lat: b.lat, lon: b.lon, ageH: (Date.now() - b.t) / IF.H }));
+  function drawBait() {
+    if (!map) return;
+    if (!baitLayer) baitLayer = L.layerGroup().addTo(map);
+    baitLayer.clearLayers();
+    if (!baitOn()) return;
+    S.bait.filter(b => b.regionId === R().id && Date.now() - b.t < 3 * 24 * IF.H).forEach(b => {
+      const age = (Date.now() - b.t) / IF.H;
+      L.marker([b.lat, b.lon], { opacity: age < 6 ? 1 : age < 24 ? 0.7 : 0.45,
+        icon: L.divIcon({ className: '', iconSize: [30, 30], iconAnchor: [15, 15], html: `<div class="baitmk">${BIRD_SVG}</div>` }) })
+        .on('click', () => baitDialog(b)).addTo(baitLayer);
+    });
+  }
+  function baitDialog(b) {
+    openDlg(`<h2>Birds / bait</h2><p>Seen ${IF.fmtDur(Date.now() - b.t)} ago</p><p class="muted small">${IF.fmtDDM(b.lat, b.lon)}</p>
+      <div class="dlgacts"><button type="button" class="btn alt" id="bDel">Delete</button><button type="button" class="btn" id="bOk">Close</button></div>`, () => {
+      $('bOk').onclick = closeDlg;
+      $('bDel').onclick = () => { S.bait = S.bait.filter(x => x.id !== b.id); saveBait(); spotsCache = null; closeDlg(); drawBait(); if (map) drawPlan(plan()); };
+    });
+  }
+
+  // ------------------------------------------------ chlorophyll (plankton = bait water)
+  // NOAA VIIRS satellite chlorophyll, gap-filled, 9 km, daily. From the site's daily copy, else straight from NOAA.
+  let chlLayer = null;
+  const chlOn = () => !!(S.settings.layers || {}).chl;
+  const chlFresh = x => !!(x && x.date && Date.now() - Date.parse(x.date) < 10 * 24 * IF.H && x.lats && x.chl);
+  async function fetchChlNoaa() {
+    const r = R(), S_ = (r.latMin - 0.35).toFixed(2), N_ = (r.latMax + 0.35).toFixed(2), W_ = (r.lonMin - 0.35).toFixed(2), E_ = (r.lonMax + 0.35).toFixed(2);
+    const base = 'https://coastwatch.pfeg.noaa.gov/erddap/griddap/nesdisVHNnoaaSNPPnoaa20NRTchlaGapfilledDaily.json?chlor_a';
+    for (const la of [`(${N_}):1:(${S_})`, `(${S_}):1:(${N_})`]) {
+      const ctl = new AbortController(), tm = setTimeout(() => ctl.abort(), 30000);
+      try {
+        const res = await fetch(`${base}%5B(last-4):1:(last)%5D%5B(0.0)%5D%5B${la}%5D%5B(${W_}):1:(${E_})%5D`, { signal: ctl.signal });
+        clearTimeout(tm); if (!res.ok) continue;
+        const j = await res.json(), c = j.table.columnNames, rows = j.table.rows;
+        const it = c.indexOf('time'), ila = c.indexOf('latitude'), ilo = c.indexOf('longitude'), iv = c.indexOf('chlor_a');
+        const times = [...new Set(rows.map(x => x[it]))].sort();
+        const lats = [...new Set(rows.map(x => +x[ila].toFixed(4)))].sort((a, b) => b - a), lons = [...new Set(rows.map(x => +x[ilo].toFixed(4)))].sort((a, b) => a - b);
+        const chl = new Array(lats.length * lons.length).fill(null);
+        rows.slice().sort((a, b) => a[it] < b[it] ? -1 : 1).forEach(x => { // newest value per cell fills cloud gaps
+          if (x[iv] != null && x[iv] > 0) chl[lats.indexOf(+x[ila].toFixed(4)) * lons.length + lons.indexOf(+x[ilo].toFixed(4))] = +x[iv].toFixed(4);
+        });
+        return { v: 1, id: r.id, date: times[times.length - 1].slice(0, 10), lats, lons, chl, src: 'NOAA CoastWatch VIIRS chlorophyll (DINEOF gap-filled)' };
+      } catch (e) { clearTimeout(tm); }
+    }
+    return null;
+  }
+  async function loadChl(force) {
+    const key = 'chl_' + R().id, c = await idb.get(key);
+    if (chlFresh(c)) S.chl = c;
+    if (!force && c && c.fetchedDay === IF.dayStart(now())) { chlDone(); return; }
+    let got = null;
+    try { const res = await fetch('data/chl_' + R().id + '.json', { cache: 'no-cache' }); if (res.ok) { const j = await res.json(); if (chlFresh(j)) got = j; } } catch (e) { /* offline */ }
+    if ((!got || (S.chl && got.date < S.chl.date)) && navigator.onLine) { const n = await fetchChlNoaa().catch(() => null); if (chlFresh(n) && (!got || n.date > got.date)) got = n; }
+    if (got) { got.fetchedDay = IF.dayStart(now()); S.chl = got; try { await idb.set(key, got); } catch (e) { /* ignore */ } }
+    chlDone();
+  }
+  function chlDone() { spotsCache = null; drawChl(); if (map && S.view === 'map' && OTA.isPro()) drawPlan(plan()); if (S.view === 'set') renderSettings(); }
+  function drawChl() {
+    if (!map) return;
+    if (!chlLayer) chlLayer = L.layerGroup().addTo(map);
+    chlLayer.clearLayers();
+    if (!chlOn() || !OTA.isPro() || !S.chl) return;
+    const c = OTS.chlPrep(S.chl); if (!c) return;
+    const g = S.chl, dLa = Math.abs(g.lats[0] - (g.lats[1] || g.lats[0] - 0.083)) / 2, dLo = Math.abs((g.lons[1] || g.lons[0] + 0.083) - g.lons[0]) / 2;
+    g.lats.forEach((la, i) => g.lons.forEach((lo, j) => {
+      const v = g.chl[i * g.lons.length + j]; if (v == null) return;
+      const f = Math.max(0, Math.min(1, (Math.log10(v) - c.lo) / c.span));
+      const col = `rgb(${Math.round(37 + (22 - 37) * f)},${Math.round(99 + (163 - 99) * f)},${Math.round(235 + (74 - 235) * f)})`;
+      L.rectangle([[la - dLa, lo - dLo], [la + dLa, lo + dLo]], { stroke: false, fillColor: col, fillOpacity: 0.18 + 0.32 * f, interactive: false }).addTo(chlLayer);
+    }));
+  }
+
   // ---------------------------------------------------------- fish finder
   // Puts the best spots on the map for the chosen fish, with the best times (js/spots.js does the scoring).
   let spotsCache = null;
@@ -1775,12 +1881,13 @@
     const t = w ? w.start + IF.H : d.date + 7 * IF.H;
     const target = 'all'; // general trolling for pelagics: every catch counts, no species choice
     const key = [d.date, t, target, S.bathy ? S.bathy.z.length : 0, S.ocean ? S.ocean.fetched : 0, S.catches.length, S.marks.length, S.strikes.length,
-      S.settings.wahooMin, S.settings.wahooMax, S.chart ? 1 : 0].join('|');
+      S.settings.wahooMin, S.settings.wahooMax, S.chart ? 1 : 0, S.chl ? S.chl.date : 0, S.bait.length, Math.floor(Date.now() / (30 * 60000))].join('|');
     if (spotsCache && spotsCache.key === key) return spotsCache.v;
     const res = OTS.findSpots({
       r: R(), day: d, days: S.cond.days, t, bathy: S.bathy, ocean: S.ocean ? IF.oceanAt(S.ocean, t) : null,
       marks: myMarks(), catches: catchInputs(), strikes: S.strikes.filter(k => !k.regionId || k.regionId === R().id),
-      settings: S.settings, target, labels: S.chart ? S.chart.labels : [], timeBucket: catchFacts({ t }).time || null
+      settings: S.settings, target, labels: S.chart ? S.chart.labels : [], timeBucket: catchFacts({ t }).time || null,
+      chl: chlFresh(S.chl) ? S.chl : null, sightings: baitInputs()
     });
     const v = Object.assign(res, { times, w, t, target });
     spotsCache = { key, v };
@@ -1869,6 +1976,7 @@
     const gaps = [];
     if (!ff.hasDepth) gaps.push('depth map');
     if (!ff.hasOcean) gaps.push('currents and water temperature');
+    if (!ff.hasChl && S.chlTried) gaps.push('satellite chlorophyll');
     return `<div class="${cls}"><div class="prow2">Best times: ${times || '–'}</div>${list || '<div class="prow2 muted">No spots yet: waiting for data.</div>'}
       ${gaps.length ? `<div class="prow2 muted small">Still loading: ${gaps.join(', ')}. Spots get sharper once they are in.</div>` : ''}
       ${!ff.catchesUsed ? '<div class="prow2 muted small">Log your catches with GPS and the spots learn from them.</div>' : ''}</div>`;
@@ -2033,6 +2141,7 @@
   // ----------------------------------------------------------------- buttons
   $('btnStrike').onclick = logStrike;
   $('btnMob').onclick = pressMob;
+  $('btnBait').innerHTML = BIRD_SVG; $('btnBait').onclick = pressBait;
   $('btnTrip').onclick = () => { if (S.trip) confirmDlg('Stop this trip and save it?', stopTrip, 'Stop trip'); else startTrip(); };
   $('btnCenter').onclick = () => {
     S.follow = true; startGps();
@@ -2115,6 +2224,7 @@
       loadConditions();
       loadBathy(false);
       loadChart();
+      loadChl().finally(() => { S.chlTried = true; });
       if (S.mob) { startGps(); mobStart(); }
       setInterval(() => { if (S.view === 'cond' && S.cond) renderCond(); }, 5 * 60000);
     };

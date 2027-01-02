@@ -115,6 +115,49 @@
     return best;
   }
 
+  /** Chlorophyll at a point (newest value, nearest cell within ~10 km) and how it ranks in the area (0-1, log scale), plus fronts. */
+  function chlPrep(g) {
+    if (!g || !g.lats || !g.chl) return null;
+    const v = g.chl.filter(x => x != null && x > 0).map(x => Math.log10(x));
+    if (v.length < 4) return null;
+    const lo = Math.min(...v), hi = Math.max(...v);
+    return { g, lo, hi, span: Math.max(0.05, hi - lo) };
+  }
+  function chlAt(c, lat, lon) {
+    if (!c) return null;
+    const g = c.g, nl = g.lons.length;
+    let bi = 0, bj = 0, bd = 1e9;
+    g.lats.forEach((la, i) => { const d = Math.abs(la - lat); if (d < bd) { bd = d; bi = i; } });
+    if (bd > 0.1) return null;
+    bd = 1e9; g.lons.forEach((lo, j) => { const d = Math.abs(lo - lon); if (d < bd) { bd = d; bj = j; } });
+    if (bd > 0.1) return null;
+    const v = g.chl[bi * nl + bj]; if (v == null || v <= 0) return null;
+    const rel = clamp01((Math.log10(v) - c.lo) / c.span);
+    // front: biggest jump to a neighbouring cell, in log units
+    let fr = 0;
+    [[1, 0], [-1, 0], [0, 1], [0, -1]].forEach(([a, b]) => {
+      const i = bi + a, j = bj + b; if (i < 0 || j < 0 || i >= g.lats.length || j >= nl) return;
+      const w = g.chl[i * nl + j]; if (w != null && w > 0) fr = Math.max(fr, Math.abs(Math.log10(w) - Math.log10(v)));
+    });
+    return { v, rel, front: clamp01(fr / Math.max(0.04, c.span * 0.5)) };
+  }
+  /** Where the current meets the island: the up-current side (water pushed up) and the eddies behind it. */
+  function islandEffect(r, lat, lon, depth, h) {
+    if (!h || h.cur == null || h.curDir == null || h.cur < 0.25) return null;
+    const dc = IF.distM(r.clat, r.clon, lat, lon), pb = IF.bearingFrom(r.clat, r.clon, lat, lon);
+    const str = Math.min(1, h.cur / 0.6), from = (h.curDir + 180) % 360;
+    const up = IF.angleDiff(pb, from), down = IF.angleDiff(pb, h.curDir);
+    let v = 0, kind = null;
+    if (up <= 60 && depth != null && depth >= 100 && depth <= 1500) { v = (1 - up / 60) * str; kind = 'up'; }
+    if (down <= 55 && dc >= 7000 && dc <= 16000) {
+      // eddies roll off both sides behind the island, strongest 20-45 degrees off the wake line
+      const off = down >= 15 && down <= 45 ? 1 : down < 15 ? 0.6 : 1 - (down - 45) / 10;
+      const w = off * str * (dc <= 12000 ? 1 : 1 - (dc - 12000) / 4000);
+      if (w > v) { v = w; kind = 'wake'; }
+    }
+    return v > 0 ? { v: clamp01(v), kind, kn: h.cur, dir: from } : null;
+  }
+
   /**
    * Finds the best spots for one time.
    * o = { r, day, days, t, bathy, ocean (IF.oceanAt result), marks, catches: [{lat, lon, t, species, moon, tide, time, sst}],
@@ -144,6 +187,8 @@
     fads.forEach(f => pts.push([f.lat, f.lon]));
 
     const dKm = 0.009; // about 1 km in latitude
+    const chl = chlPrep(o.chl);
+    const seen = (o.sightings || []).filter(x => x.lat != null);
     const res = [];
     for (const [lat, lon] of pts) {
       const depth = o.bathy ? IF.depthAt(o.bathy, lat, lon) : null;
@@ -205,11 +250,27 @@
         (o.strikes || []).forEach(k => { if (k.lat == null) return; const d = IF.distM(lat, lon, k.lat, k.lon); if (d <= 6000) sum += 0.3 * Math.exp(-((d / 2000) ** 2)); });
         hist = 1 - Math.exp(-1.2 * sum);
       }
+      // bait signs: plankton-rich water, your bird and bait sightings, the island current effect
+      const ch = chlAt(chl, lat, lon), isl = islandEffect(r, lat, lon, depth, hourNow);
+      let sight = 0, sightN = 0, sightAge = null;
+      seen.forEach(x => {
+        const d = IF.distM(lat, lon, x.lat, x.lon); if (d > 5000) return;
+        const k = Math.exp(-((d / 1800) ** 2));
+        // fresh sightings count most; older ones still show where bait tends to turn up
+        const fresh = x.ageH <= 24 ? Math.exp(-x.ageH / 8) : 0.25 * Math.exp(-x.ageH / (24 * 30));
+        sight += k * fresh;
+        if (d <= 2500) { sightN++; if (sightAge == null || x.ageH < sightAge) sightAge = x.ageH; }
+      });
+      sight = 1 - Math.exp(-1.5 * sight);
+      const chlV = ch ? 0.6 * ch.rel + 0.4 * ch.front : null;
+      const baitParts = [[0.35, chlV], [0.35, isl ? isl.v : (hourNow && hourNow.cur != null ? 0 : null)], [0.6, seen.length ? sight : null]].filter(p => p[1] != null);
+      const bw = baitParts.reduce((a, p) => a + p[0], 0);
+      const bait = bw ? Math.min(1, baitParts.reduce((a, p) => a + p[0] * p[1], 0) / Math.min(bw, 0.7)) : null;
       // blend (missing parts drop out and the rest are re-weighted)
-      const parts = [[0.40, structure], [0.30, water], [0.25, hist], [0.05, cur]].filter(p => p[1] != null);
+      const parts = [[0.35, structure], [0.25, water], [0.20, hist], [0.15, bait], [0.05, cur]].filter(p => p[1] != null);
       const wsum = parts.reduce((a, p) => a + p[0], 0);
       const total = wsum ? parts.reduce((a, p) => a + p[0] * p[1], 0) / wsum : 0;
-      res.push({ lat, lon, depth, dc, halo, haloM, haloD, line, lineM, deep, fad, fadM, fadD, wall, slope, slopeV, sst, sstFit, edge, tg: wa ? wa.tg : null, spd, hist, near, alike, score: Math.round(100 * total) });
+      res.push({ lat, lon, depth, ch, isl, sightN, sightAge, bait, dc, halo, haloM, haloD, line, lineM, deep, fad, fadM, fadD, wall, slope, slopeV, sst, sstFit, edge, tg: wa ? wa.tg : null, spd, hist, near, alike, score: Math.round(100 * total) });
     }
     res.sort((a, b) => b.score - a.score);
     const spots = [];
@@ -237,6 +298,13 @@
         else if (p.sstFit < 0.6) against.push(`Water ${p.sst.toFixed(1)} °C: ${p.sst < range[0] ? 'on the cool side' : 'on the warm side'}${personal ? ' for your catches' : ''}`);
       }
       if (p.near) why.push(`${p.near} of your catch${p.near > 1 ? 'es' : ''} within 2 km${p.alike ? ` (${p.alike} on days like this)` : ''}`);
+      if (p.sightN) why.push(`Birds or bait seen here ${p.sightAge < 1 ? 'in the last hour' : p.sightAge < 24 ? Math.round(p.sightAge) + ' h ago' : Math.round(p.sightAge / 24) + ' days ago'}${p.sightN > 1 ? ` (${p.sightN} sightings)` : ''}`);
+      if (p.isl && p.isl.v >= 0.5) why.push(p.isl.kind === 'up'
+        ? `Current (${p.isl.kn.toFixed(1)} kn from the ${IF.compass(p.isl.dir)}) runs into the island here: water is pushed up and bait gathers`
+        : 'Eddy behind the island, down-current: bait collects in the slower water');
+      if (p.ch && (p.ch.rel >= 0.65 || p.ch.front >= 0.6)) why.push(p.ch.front >= 0.6
+        ? `Edge of plankton-rich water (chlorophyll ${p.ch.v.toFixed(2)} mg/m³): bait works along it`
+        : `Plankton-rich water (chlorophyll ${p.ch.v.toFixed(2)} mg/m³): food for bait`);
       if (p.spd != null && p.spd >= 0.2 && p.spd <= 1.6) why.push(`Current ${p.spd.toFixed(1)} kn: moving water`);
       else if (p.spd != null && p.spd < 0.15) against.push('Very little current');
       p.why = why; p.against = against;
@@ -248,8 +316,8 @@
         p.name = nl ? `${what}, ${(nl.d / 1000).toFixed(1)} km ${IF.compass(IF.bearingFrom(nl.l.lat, nl.l.lon, p.lat, p.lon))} of ${nl.l.n.replace(/ (Harbour|Port)$/, '')}` : what;
       }
     });
-    return { spots, profile: P, personal, range, hasOcean: !!o.ocean, hasDepth: !!o.bathy, catchesUsed: cs.length };
+    return { spots, profile: P, personal, range, hasOcean: !!o.ocean, hasDepth: !!o.bathy, hasChl: !!chl, sightingsUsed: seen.length, catchesUsed: cs.length };
   }
 
-  root.OTS = { PROFILES, speciesKey, bestTimes, findSpots, fishHour, MOON4 };
+  root.OTS = { PROFILES, speciesKey, bestTimes, findSpots, fishHour, MOON4, chlPrep, chlAt, islandEffect };
 })(typeof window !== 'undefined' ? window : globalThis);

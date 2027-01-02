@@ -10,10 +10,10 @@ SRC = [
     ('https://coastwatch.pfeg.noaa.gov/erddap/griddap', 'nesdisVHNnoaaSNPPnoaa20chlaGapfilledDaily'),
 ]
 def get(url):
-    r = subprocess.run(['curl', '-sS', '--retry', '2', '--retry-delay', '5', '--max-time', '150', '-A', 'OraTautai/1.0 (+https://orotautai.com)',
+    r = subprocess.run(['curl', '-sSL', '--retry', '2', '--retry-delay', '5', '--max-time', '150', '-A', 'OraTautai/1.0 (+https://orotautai.com)',
                         '-w', '\n%{http_code}', url], capture_output=True, text=True)
     body, _, code = r.stdout.rpartition('\n')
-    if code != '200': raise RuntimeError(f'HTTP {code} {body[:80]!r} {r.stderr[:80]}')
+    if code != '200': raise RuntimeError(f'HTTP {code} {body[:160]!r} {r.stderr[:80]}')
     return json.loads(body)
 def fetch_all():
     got = []
